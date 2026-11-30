@@ -31,9 +31,12 @@ export function collectionHealthReport(health, {automatic = false, now = Date.no
   const quality = source?.quality
   const code = task.errorCode || quality?.errorCode || (quality?.regressed ? 'QUALITY_REGRESSION' : 'SOURCE_DEGRADED')
   // A usable verified snapshot continues to report degradation. Raise one workflow
-  // failure at the escalation threshold for these known partial-source conditions.
+  // failure at the escalation threshold for these known source degradations.
+  const usableResearch = id === 'research' && quality?.records > 0 && quality.details >= .9 * quality.records
+  const retainedResearch = code === 'EVIDENCE_HTTP_567' &&
+   health.datasets?.some(dataset => dataset.id === 'research' && dataset.freshness === 'fresh')
   const limitedDegradation =
-   (id === 'research' && code === 'EVIDENCE_VERSION_MISMATCH' && quality?.records > 0 && quality.details >= .9 * quality.records) ||
+   (usableResearch && (code === 'EVIDENCE_VERSION_MISMATCH' || retainedResearch)) ||
    (id === 'media' && /^METADATA_(DOCUMENT_SCHEMA_CHANGED|IDENTITY_INVALID)$/.test(code) &&
     task.status === 'ok' && quality?.boards > 0 && quality.staleBoards === 0 && quality.publicBenchmarkErrors === 0)
   const repeated = limitedDegradation ? count === REPEATED_FAILURES : count >= REPEATED_FAILURES
