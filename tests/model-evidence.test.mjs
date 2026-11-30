@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFile} from 'node:fs/promises'
-import {parseEvidenceIndex,parseEvidenceDetail,collectModelEvidence,createEvidenceClient} from '../scripts/collect-model-evidence.mjs'
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {parseEvidenceIndex,parseEvidenceDetail,collectModelEvidence,collectModelEvidenceFile,createEvidenceClient} from '../scripts/collect-model-evidence.mjs'
 import {validModelEvidence,evidenceRows,mergeEvidence,evidenceComparisons,evidenceDelivery} from '../src/domain/model-evidence.mjs'
 import {parseGenEval,parseVBench,collectPublicBenchmarks} from '../scripts/collect-public-benchmarks.mjs'
 import {validPublicBenchmarks,mergePublicBenchmarks} from '../src/domain/public-benchmarks.mjs'
@@ -38,6 +40,46 @@ test('positively changed final index invalidates the run',async()=>{
 test('http challenge, status and ETag are handled without executing scripts',async()=>{
  const challenge=createEvidenceClient({wait:async()=>{},fetcher:async()=>new Response('<script>blocked</script>')});await assert.rejects(challenge('/leaderboard.md'),/ACCESS_CHALLENGE/)
  let n=0;const client=createEvidenceClient({wait:async()=>{},fetcher:async(_,options)=>{if(n++){assert.equal(options.headers['If-None-Match'],'abc');return new Response(null,{status:304})}return new Response(index,{headers:{etag:'abc'}})}});assert.equal(await client('/leaderboard.md'),await client('/leaderboard.md',{revalidate:true}))
+})
+test('HTTP 567 stops detail requests and preserves the published snapshot and retry time',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'model-evidence-'))
+ const retryAfterAt=new Date(Date.now()+4*3600000).toUTCString()
+ try{
+  await mkdir(join(root,'src/data'),{recursive:true})
+  const file=join(root,'src/data/model-evidence.json')
+  await writeFile(file,JSON.stringify(data))
+  let requests=0
+  const get=createEvidenceClient({wait:async()=>{},fetcher:async()=>
+   ++requests===1?new Response(index):new Response(null,{status:567,headers:{'Retry-After':retryAfterAt}})})
+  const stale=await collectModelEvidenceFile({root,get})
+  assert.equal(requests,2)
+  assert.equal(stale.status,'stale')
+  assert.equal(stale.retryAfterAt,new Date(retryAfterAt).toISOString())
+  assert.deepEqual(stale.errors,[{key:'aihot',code:'EVIDENCE_HTTP_567'}])
+  assert.equal(stale.collectedAt,data.collectedAt)
+  assert.deepEqual(stale.provenance,data.provenance)
+  assert.deepEqual(stale.models,data.models)
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),stale)
+ }finally{
+  await rm(root,{recursive:true,force:true})
+ }
+})
+test('HTTP 567 during a detail retry or the final index check rejects the candidate',async()=>{
+ const outage=Object.assign(Error('EVIDENCE_HTTP_567'),{code:'EVIDENCE_HTTP_567'})
+ for(const duringRetry of [true,false]){
+  let checked=false
+  await assert.rejects(collectModelEvidence({get:async(path,{revalidate}={})=>{
+   if(revalidate&&(duringRetry?path.endsWith('/gpt-6-1-sol.md'):path==='/leaderboard.md')){
+    checked=true
+    throw outage
+   }
+   if(path==='/leaderboard.md')return index
+   if(!duringRetry&&path.endsWith('/gpt-6-1-sol.md'))return detail
+   const code=path.endsWith('/gpt-6-1-sol.md')?'EVIDENCE_REQUEST_FAILED':'EVIDENCE_DETAILS_INVALID'
+   throw Object.assign(Error(code),{code})
+  }}),{code:'EVIDENCE_HTTP_567'})
+  assert.equal(checked,true)
+ }
 })
 test('categories preserve original ranks and missing data never becomes zero',()=>{
  const rows=evidenceRows(data,'科研');assert.equal(rows.length,1);assert.equal(rows[0].place,5);assert.equal(evidenceRows(data,'综合','',()=>false).length,0)

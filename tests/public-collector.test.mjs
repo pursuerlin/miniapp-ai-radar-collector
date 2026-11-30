@@ -82,6 +82,27 @@ test('the public health summary keeps inherited partial sources visible',()=>{
  assert.equal(isPublicSnapshotHealthy(snapshot),false)
 })
 
+test('AIHOT HTTP 567 alerts once while a recent research snapshot remains usable',()=>{
+ const health={
+  datasets:[{id:'research',status:'stale',freshness:'fresh'}],
+  collection:{tasks:{research:{status:'stale',errorCode:'EVIDENCE_HTTP_567'}}},
+  sourceHealth:{research:{consecutiveFailures:2,quality:{records:101,details:101}}},
+ }
+ const report=()=>collectionHealthReport(health,{automatic:true})
+ const source=health.sourceHealth.research
+ assert.equal(report().status,'degraded')
+ source.consecutiveFailures=3
+ assert.equal(report().status,'failed')
+ source.consecutiveFailures=4
+ assert.equal(report().status,'degraded')
+ assert.equal(collectionHealthReport(health).status,'failed')
+ health.datasets[0].freshness='stale'
+ assert.equal(report().status,'failed')
+ health.datasets[0].freshness='fresh'
+ source.quality.details=20
+ assert.equal(report().status,'failed')
+})
+
 test('practice delivery tracks listing schedules independently of the envelope timestamp',()=>{
  const now=Date.parse('2026-11-21T12:00:00Z')
  const data={checkedAt:new Date(now).toISOString(),skills:[{}],sources:['skills-trending:24h','trending:daily','trending:weekly'].map(id=>({id,status:'ok',checkedAt:new Date(now-3600000).toISOString()}))}

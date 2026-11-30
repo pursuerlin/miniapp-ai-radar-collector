@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {validModelEvidence,EVIDENCE_CATEGORIES} from '../src/domain/model-evidence.mjs'
 const MAX_EVIDENCE_REQUESTS=110
+const SOURCE_UNAVAILABLE='EVIDENCE_HTTP_567'
 const hash=s=>createHash('sha256').update(s).digest('hex')
 const fail=code=>Object.assign(Error(code),{code})
 const clean=s=>s.replace(/<[^>]*>/g,'').replace(/\*\*/g,'').replace(/&amp;/g,'&').trim()
@@ -115,6 +116,8 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
    if(stop)throw fail('EVIDENCE_SOURCE_THROTTLED')
    await collectDetail(i,row,path)
   }catch(error){
+   // AIHOT returned 567 across leaderboard pages. Keep the validated snapshot.
+   if(error.code===SOURCE_UNAVAILABLE)throw error
    if(retries>0&&['EVIDENCE_VERSION_MISMATCH','EVIDENCE_REQUEST_FAILED'].includes(error.code)){
     retries--
     pending.push({i,row,prior,path,error})
@@ -125,13 +128,21 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
  for(const {i,row,prior,path,error} of pending){
   if(stop){retainFailure(i,row,prior,error);continue}
   try{await collectDetail(i,row,path,{revalidate:true})}
-  catch(recheckError){retainFailure(i,row,prior,recheckError)}
+  catch(recheckError){
+   if(recheckError.code===SOURCE_UNAVAILABLE)throw recheckError
+   retainFailure(i,row,prior,recheckError)
+  }
  }
  // Every detail must match the index generation. An unavailable final check
  // degrades publication; a positively different index invalidates the entire run.
  if(stop)errors.push({key:'index',code:'EVIDENCE_FINAL_CHECK_DEFERRED'})
  else {
-  let finalText;try{finalText=await get('/leaderboard.md',{revalidate:true})}catch(error){errors.push({key:'index',code:'EVIDENCE_FINAL_CHECK_UNAVAILABLE'})}
+  let finalText
+  try{finalText=await get('/leaderboard.md',{revalidate:true})}
+  catch(error){
+   if(error.code===SOURCE_UNAVAILABLE)throw error
+   errors.push({key:'index',code:'EVIDENCE_FINAL_CHECK_UNAVAILABLE'})
+  }
   if(finalText&&JSON.stringify(parseEvidenceIndex(finalText))!==JSON.stringify(index))throw fail('EVIDENCE_VERSION_CHANGED')
  }
  const methodText=(rules+'\n'+sources).replace(/<script\b[\s\S]*?<\/script>/gi,'').replace(/<style\b[\s\S]*?<\/style>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()
@@ -141,6 +152,14 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
 export async function collectModelEvidenceFile({root=process.cwd(),get}={}){
  const file=resolve(root,'src/data/model-evidence.json');let previous;try{previous=JSON.parse(await readFile(file,'utf8'))}catch{}
  try{const data=await collectModelEvidence({previous,get});await mkdir(resolve(root,'src/data'),{recursive:true});await writeFile(file+'.next',JSON.stringify(data)+'\n');await rename(file+'.next',file);console.log(JSON.stringify({models:data.models.length,details:data.models.filter(r=>r.detailStatus==='ok').length,errors:data.errors.length}));return data}
- catch(error){if(!validModelEvidence(previous))throw error;const data={...previous,checkedAt:new Date().toISOString(),status:'stale',errors:[{key:'aihot',code:/^EVIDENCE_[A-Z0-9_]+$/.test(error.code||'')?error.code:'EVIDENCE_COLLECTION_FAILED'}]};await writeFile(file+'.next',JSON.stringify(data)+'\n');await rename(file+'.next',file);console.warn(data.errors[0].code+'; retained previous evidence');return data}
+ catch(error){
+  if(!validModelEvidence(previous))throw error
+  const code=/^EVIDENCE_[A-Z0-9_]+$/.test(error.code||'')?error.code:'EVIDENCE_COLLECTION_FAILED'
+  const data={...previous,checkedAt:new Date().toISOString(),status:'stale',retryAfterAt:error.retryAfterAt,errors:[{key:'aihot',code}]}
+  await writeFile(file+'.next',JSON.stringify(data)+'\n')
+  await rename(file+'.next',file)
+  console.warn(code+'; retained previous evidence')
+  return data
+ }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)collectModelEvidenceFile().catch(e=>{console.error(e.code||e.message);process.exitCode=1})
