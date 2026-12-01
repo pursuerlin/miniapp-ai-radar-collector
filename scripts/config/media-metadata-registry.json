@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 16,
+  "revision": 17,
   "models": [
     {
       "id": "qwen-image",
@@ -794,27 +794,6 @@
       ]
     },
     {
-      "id": "official-openai-gpt-image-1-5",
-      "reviewedAt": "2026-11-18T05:51:21.905Z",
-      "targets": [
-        {
-          "id": "a1ee4d6f-d136-434b-bb1d-066fe5f9bf6f",
-          "name": "GPT Image 1.5 (high)",
-          "provider": "OpenAI",
-          "boards": [
-            "text-to-image"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "openai",
-          "id": "gpt-image-1.5",
-          "scope": "endpoint"
-        }
-      ]
-    },
-    {
       "id": "official-openai-gpt-image-2-6-sunburst-edit",
       "reviewedAt": "2026-11-18T05:51:21.905Z",
       "targets": [
@@ -915,27 +894,6 @@
         {
           "source": "openai",
           "id": "gpt-image-2-edit",
-          "scope": "endpoint"
-        }
-      ]
-    },
-    {
-      "id": "official-openai-gpt-image-1-5-edit",
-      "reviewedAt": "2026-11-18T05:51:21.905Z",
-      "targets": [
-        {
-          "id": "a1ee4d6f-d136-434b-bb1d-066fe5f9bf6f",
-          "name": "GPT Image 1.5 (high)",
-          "provider": "OpenAI",
-          "boards": [
-            "image-editing"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "openai",
-          "id": "gpt-image-1.5-edit",
           "scope": "endpoint"
         }
       ]
@@ -1602,28 +1560,6 @@
         {
           "source": "openai",
           "id": "gpt-image-2-pricing",
-          "scope": "endpoint"
-        }
-      ]
-    },
-    {
-      "id": "pricing-gpt-image-1.5",
-      "reviewedAt": "2026-11-18T07:08:00.632Z",
-      "targets": [
-        {
-          "id": "a1ee4d6f-d136-434b-bb1d-066fe5f9bf6f",
-          "name": "GPT Image 1.5 (high)",
-          "provider": "OpenAI",
-          "boards": [
-            "text-to-image",
-            "image-editing"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "openai",
-          "id": "gpt-image-1.5-pricing",
           "scope": "endpoint"
         }
       ]
