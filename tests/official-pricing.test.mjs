@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {normalizeOfficialDocument} from '../scripts/media-official-documents.mjs'
+import {collectMediaMetadata} from '../scripts/collect-media-metadata.mjs'
 const fixture=name=>readFile(new URL('./fixtures/media-official/'+name,import.meta.url),'utf8')
 
 test('Wan pricing accepts both reviewed headers and explains combined input/output billing',async()=>{
@@ -46,6 +47,50 @@ test('Seedream 5.5 accepts the exact official series sections without a dated mo
  assert.match(fields.referenceImages,/^10 张/)
  assert.match(sourceNote,/Seedream 5.5 系列/)
  assert.throws(()=>parse(document.replace('Seedream 5.5（图片生成场景）','Seedream 5.6（图片生成场景）')),/METADATA_/)
+ const boldLabels=document.replace('总像素取值范围：','**总像素取值范围**：').replace('宽高比取值范围：','**宽高比取值范围**：')
+ assert.deepEqual(parse(boldLabels).fields,fields)
+})
+
+test('Seedream 5.5 pricing reads the new third band with the exact preceding boundary',async()=>{
+ const previous=await fixture('volc-pricing.md')
+ const document=previous.replace('2.61M < P ≤ 4.63M：0.23 |','2.61M < P ≤ 4.63M：0.23<br><br>* 4.63M < P ≤ 8.30M：0.52 |')
+ const parse=body=>normalizeOfficialDocument(body,'volcengine','doubao-seedream-5-5-pricing')
+ const {fields}=parse(document)
+ assert.equal(fields.imageInputPrice,'¥0.05 / 张')
+ assert.equal(fields.referencePrice,parse(previous).fields.referencePrice+'；4.63M–8.30M（不含下限）：¥0.52 / 张')
+ assert.throws(()=>parse(document.replace('4.63M < P ≤ 8.30M','4.83M < P ≤ 8.30M')),/METADATA_DOCUMENT_SCHEMA_CHANGED/)
+})
+
+test('both Seedance editions recognize the revised capability mark',async()=>{
+ for(const [name,id] of [['seedance20.md','doubao-seedance-2-0-260128'],['seedance25.md','doubao-seedance-2-5-260628']]){
+  const previous=await fixture(name)
+  const withNewMark=previous.replaceAll('✓','●')
+  const parse=body=>normalizeOfficialDocument(body,'volcengine',id)
+  assert.notEqual(withNewMark,previous)
+  assert.deepEqual(parse(withNewMark).fields,parse(previous).fields)
+  assert.throws(()=>parse(withNewMark.replace(/(\|\[生成有声视频\][^\n]*?\| +\|)●/, '$1—')),/METADATA_DOCUMENT_SCHEMA_CHANGED/)
+ }
+})
+
+test('Grok metadata fetches its migrated official host and keeps the published source URL compatible',async()=>{
+ const document=await fixture('xai-image.md')
+ const source={source:'xai',id:'grok-imagine-image-2.0',scope:'endpoint'}
+ const target={id:'grok',name:'Grok Imagine Image 2.0',provider:'xAI',boards:['text-to-image']}
+ const registry={schemaVersion:1,revision:1,models:[{id:'grok',reviewedAt:'2026-11-20T00:00:00.000Z',targets:[target],sources:[source]}]}
+ const result=await collectMediaMetadata({
+  registry,media:{boards:[{id:'text-to-image',rows:[target]}]},
+  fetcher:async(url,options)=>{
+   assert.equal(url,'https://docs.grok.com/developers/model-capabilities/images/generation.md')
+   assert.equal(options.redirect,'error')
+   return new Response(document.replace('### Aspect Ratio','### Aspect ratio'),{headers:{'Content-Type':'text/markdown'}})
+  },
+ })
+ assert.deepEqual(result.errors,[])
+ assert.equal(result.documentRecords[0].url,'https://docs.x.ai/developers/model-capabilities/images/generation.md')
+ assert.deepEqual(result.documentRecords[0].fields,normalizeOfficialDocument(document,'xai',source.id).fields)
+ const video=await fixture('xai-video.md')
+ const parse=body=>normalizeOfficialDocument(body,'xai','grok-imagine-video-1.5')
+ assert.deepEqual(parse(video.replace('### Aspect Ratio','### Aspect ratio')).fields,parse(video).fields)
 })
 
 test('MiniMax H3 Max supports the current pricing table and keeps the original units',async()=>{

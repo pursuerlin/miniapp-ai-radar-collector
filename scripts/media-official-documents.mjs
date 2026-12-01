@@ -93,8 +93,11 @@ export function normalizeOfficialDocument(raw,source,id){
    }else{
     if(model==='doubao-seedream-5-5'){
      put('imageInputPrice','¥'+money(cells[2])+' / 张',line)
-     const rates=match(/^\* P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)<br><br>\* \1 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)$/,cells[3])
-     put('referencePrice',`总像素 ≤ ${rates[1]}：¥${rates[2]} / 张；${rates[1]}–${rates[3]}（不含下限）：¥${rates[4]} / 张`,line)
+     const rates=match(/^\* P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)<br><br>\* \1 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)(?:<br><br>\* \3 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?))?$/,cells[3])
+     const [,firstLimit,firstPrice,secondLimit,secondPrice,thirdLimit,thirdPrice]=rates
+     const prices=[`总像素 ≤ ${firstLimit}：¥${firstPrice} / 张`,`${firstLimit}–${secondLimit}（不含下限）：¥${secondPrice} / 张`]
+     if(thirdLimit)prices.push(`${secondLimit}–${thirdLimit}（不含下限）：¥${thirdPrice} / 张`)
+     put('referencePrice',prices.join('；'),line)
     }else if(model==='doubao-seedream-5-0-pro'){
      const input=match(/^\* 首张免费<br><br>\* 第 2 张起：(\d+(?:\.\d+)?)$/,cells[2]);put('imageInputPrice','首张免费；第 2 张起 ¥'+input[1]+' / 张',line)
      const single=section('**单图生成场景：**','**图层拆分场景：**',cells[3]),rates=match(/P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)[\s\S]*?P \\> \1：(\d+(?:\.\d+)?)/,single)
@@ -238,13 +241,14 @@ export function normalizeOfficialDocument(raw,source,id){
   }
  }else if(source==='xai'){
   const modelId=id.replace(/-(?:i2v|edit)$/,'')
+  const aspectRatioSection=()=>section(match(/^#{2,3} Aspect ratio[ \t]*$/im)[0],match(/^#{2,3} Resolution[ \t]*$/m)[0])
   match(new RegExp('[`"]'+modelId.replaceAll('.','\\.')+'[`"]'))
   if(id.endsWith('-edit')){
    put('imageInput',true,match(/Edit an existing image by providing a source image along with your prompt\./)[0])
    sourceNote='仅确认此版本的图片编辑输入；没有将生成接口的尺寸、张数等枚举套用于编辑接口。'
   }else if(id.includes('image')){
    const res=section('## Resolution','## Quality'),values=[...res.matchAll(/(?:\*|-|\d+\.)\s+`(\d+k)`/g)].map(m=>m[1]);put('dimensions',[...new Set(values)],res.slice(0,700))
-   const ratio=section('## Aspect Ratio','## Resolution');const ratios=[...ratio.matchAll(/\b\d+(?:\.\d+)?:\d+(?:\.\d+)?\b/g)].map(m=>m[0]);put('aspectRatio',[...new Set(ratios)],ratio.slice(0,1100))
+   const ratio=aspectRatioSection();const ratios=[...ratio.matchAll(/\b\d+(?:\.\d+)?:\d+(?:\.\d+)?\b/g)].map(m=>m[0]);put('aspectRatio',[...new Set(ratios)],ratio.slice(0,1100))
    const quality=match(/Allowed values are ([^.]+)\./);put('quality',literals(quality[1]),quality[0])
    const n=match(/`n` parameter \(`(\d+)`[–—-]`(\d+)`\)/);put('imageCount',`${n[1]} – ${n[2]}`,n[0])
   }else{
@@ -254,7 +258,7 @@ export function normalizeOfficialDocument(raw,source,id){
    put('dimensions',['480p','720p',lite?'1080p（由 720p 升采样）':'1080p（原生）'],note)
    const duration=match(/Set `duration` from (\d+) to (\d+) seconds/);put('duration',`${duration[1]} – ${duration[2]} 秒`,duration[0])
    if(image){put('imageInput',true,note);put('aspectRatio','跟随输入图片；比例参数不生效',match(/Image-to-video output always matches the input image's aspect ratio; `aspect_ratio` is ignored\./)[0])}
-   else{const ratio=section('### Aspect Ratio','### Resolution');put('aspectRatio',[...new Set([...ratio.matchAll(/`(\d+:\d+)`/g)].map(m=>m[1]))],ratio)}
+   else{const ratio=aspectRatioSection();put('aspectRatio',[...new Set([...ratio.matchAll(/`(\d+:\d+)`/g)].map(m=>m[1]))],ratio)}
    put('nativeAudio',true,match(/Generated videos include an audio track by default, with lip-synced speech on `grok-imagine-video-1\.5` and `grok-imagine-video-1\.5-lite`\./)[0]);put('audioControl',true,match(/Pass `generate_audio=False` to request a silent video:/)[0])
    sourceNote=(image?'图生视频模式':'文生视频模式')+'；参考素材生视频与编辑模式有另外的限制，不在此处混用。'
   }
@@ -266,8 +270,8 @@ export function normalizeOfficialDocument(raw,source,id){
    const resolution=cell('输出分辨率'),dimensions=[...resolution.matchAll(/\b(480p|720p|1080p|4K)\b/g)].map(m=>m[1]);put('dimensions',dimensions,resolution)
    const ratio=cell('输出宽高比');put('aspectRatio',[...ratio.matchAll(/\b\d+:\d+\b/g)].map(m=>m[0]),ratio)
    const duration=cell('输出时长'),range=match(/(\d+)~(\d+) 秒/,duration);put('duration',`${range[1]} – ${range[2]} 秒`,duration)
-   const audio=cell('生成有声视频');if(audio!=='✓')fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('nativeAudio',true,'生成有声视频：'+audio+'；Model ID：'+id)
-   const input=cell(id.includes('2-5')?'首帧生视频':'图生视频-首帧');if(input!=='✓')fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('imageInput',true,'首帧生视频：'+input+'；Model ID：'+id)
+   const audio=cell('生成有声视频');if(!['✓','●'].includes(audio))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('nativeAudio',true,'生成有声视频：'+audio+'；Model ID：'+id)
+   const input=cell(id.includes('2-5')?'首帧生视频':'图生视频-首帧');if(!['✓','●'].includes(input))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('imageInput',true,'首帧生视频：'+input+'；Model ID：'+id)
    const format=cell('输出视频格式');put('outputFormat',format.split(',').map(x=>x.trim()),format)
    if(id.includes('2-5')){
     const refs=cell('参考素材数量上限'),count=match(/（(\d+)张图/,refs);put('referenceImages',`全模态参考最多 ${count[1]} 张；首帧 1 张、首尾帧 2 张`,refs)
@@ -279,8 +283,8 @@ export function normalizeOfficialDocument(raw,source,id){
   const title=version==='5.5'?version:'5.0 pro / Seedream 5.0 flash'
   const start=`**Seedream ${title}（图片生成场景）**`,s=section(start,`**Seedream ${title}（图层拆分场景）**`)
   const m=match(/可选值：([^\n]+)/,s);put('dimensions',literals(m[1]),m[0])
-  const ratio=match(/宽高比取值范围：\[([^\]]+)\]/,s);put('aspectRatio',ratio[1]+'（自定义尺寸）',ratio[0])
-  const pixels=match(/总像素取值范围：([^\n]+)/,s);put('constraints',clean(pixels[1]).replaceAll('`','')+'；总像素与宽高比须同时满足。',pixels[0])
+  const ratio=match(/(?:\*\*宽高比取值范围\*\*|宽高比取值范围)：\[([^\]]+)\]/,s);put('aspectRatio',ratio[1]+'（自定义尺寸）',ratio[0])
+  const pixels=match(/(?:\*\*总像素取值范围\*\*|总像素取值范围)：([^\n]+)/,s);put('constraints',clean(pixels[1]).replaceAll('`','')+'；总像素与宽高比须同时满足。',pixels[0])
   const refs=match(/Seedream 5\.5 \/ 5\.0 pro \/ 5\.0 flash 最多支持传入 (\d+) 张参考图/);put('referenceImages',refs[1]+' 张（图片生成）；图层拆分仅单图',refs[0]);put('imageInput',true,refs[0])
   const intro=match(version==='5.5'
    ? /^\* \*\*Seedream 5\.5[^\n]*\n([\s\S]*?)(?=^\* \*\*Seedream )/m

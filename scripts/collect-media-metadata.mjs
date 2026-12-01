@@ -120,7 +120,10 @@ export async function collectMediaMetadata({registry,media,previous,fetcher=fetc
     const cooldown=prior?.errors.find(e=>(e.source||e.documentSource)===source.source&&Date.parse(e.retryAfterAt)>Date.parse(checkedAt))
     if(cooldown)throw Object.assign(fail('METADATA_SOURCE_COOLDOWN'),{retryAfterAt:cooldown.retryAfterAt})
     if(remaining()<=0)throw fail('METADATA_TIME_BUDGET')
-    const url=isDocumentSource(source.source)?officialSourceSpec(source.source,source.id).url:source.source==='bfl'?'https://api.bfl.ai/openapi.json':source.source==='huggingface'?'https://huggingface.co/api/models/'+source.id+'/revision/'+source.revision:'https://api.fal.ai/v1/models?'+new URLSearchParams({endpoint_id:source.id,expand:'openapi-3.0'})
+    // xAI moved its docs. Fetch the exact new official path and keep the
+    // published attribution URL readable by existing snapshot validators.
+    const url=source.source==='xai'?base.url.replace('https://docs.x.ai/','https://docs.grok.com/'):
+     isDocumentSource(source.source)?base.url:source.source==='bfl'?'https://api.bfl.ai/openapi.json':source.source==='huggingface'?'https://huggingface.co/api/models/'+source.id+'/revision/'+source.revision:'https://api.fal.ai/v1/models?'+new URLSearchParams({endpoint_id:source.id,expand:'openapi-3.0'})
     if(!responses.has(url))responses.set(url,(async()=>{
      if((failures.get(source.source)||0)>=3)throw fail('METADATA_SOURCE_UNAVAILABLE')
      for(let attempt=0;;attempt++){
