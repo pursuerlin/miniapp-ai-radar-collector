@@ -8,6 +8,8 @@ import {practiceResourcesDue} from '../scripts/collect-practice-resources.mjs'
 import {bootstrapPublicData} from '../scripts/bootstrap-public-data.mjs'
 import {hasMatchingAaArchive} from '../scripts/aa-source-proof.mjs'
 import {collectionHealthReport,isPublicSnapshotHealthy} from '../scripts/check-collection-health.mjs'
+import {chooseScope} from '../scripts/choose-collection-scope.mjs'
+import {nextRetryTime} from '../scripts/collection-state.mjs'
 const expected=JSON.parse(await readFile('tests/fixtures/publication-payloads.json','utf8'))
 test('bootstrap accepts only validated published state and excludes independently managed operations',async()=>{
  const root=await mkdtemp(resolve(tmpdir(),'public-collector-'))
@@ -82,7 +84,7 @@ test('the public health summary keeps inherited partial sources visible',()=>{
  assert.equal(isPublicSnapshotHealthy(snapshot),false)
 })
 
-test('AIHOT HTTP 567 alerts once while a recent research snapshot remains usable',()=>{
+test('AIHOT HTTP 567 reports degradation without failing automatic runs that retain usable research',()=>{
  const health={
   datasets:[{id:'research',status:'stale',freshness:'fresh'}],
   collection:{tasks:{research:{status:'stale',errorCode:'EVIDENCE_HTTP_567'}}},
@@ -92,15 +94,38 @@ test('AIHOT HTTP 567 alerts once while a recent research snapshot remains usable
  const source=health.sourceHealth.research
  assert.equal(report().status,'degraded')
  source.consecutiveFailures=3
- assert.equal(report().status,'failed')
- source.consecutiveFailures=4
  assert.equal(report().status,'degraded')
+ source.consecutiveFailures=4
+ assert.deepEqual(report().issues,[{id:'research',label:'AIHOT 模型评测',code:'EVIDENCE_HTTP_567',blocking:false}])
  assert.equal(collectionHealthReport(health).status,'failed')
  health.datasets[0].freshness='stale'
  assert.equal(report().status,'failed')
  health.datasets[0].freshness='fresh'
  source.quality.details=20
  assert.equal(report().status,'failed')
+})
+
+test('scheduled full collection honors the research cooldown and preserves manual repair',()=>{
+ const now='2026-12-01T03:03:00Z'
+ const manifest={sourceHealth:{research:{
+  status:'stale',errorCode:'EVIDENCE_HTTP_567',nextRetryAt:'2026-12-01T03:55:00Z',
+ }}}
+ const scheduled={eventName:'schedule',schedule:'37 0,12 * * *',manifest}
+ const duringCooldown=chooseScope({...scheduled,now})
+ assert.equal(duringCooldown.tasks,'catalog,intelligence,aa,livebench,media')
+ assert.match(duringCooldown.reason,/等待重试/)
+ assert.equal(chooseScope({...scheduled,now:'2026-12-01T03:55:00Z'}).tasks,'catalog,intelligence,aa,livebench,media,research')
+ assert.equal(chooseScope({eventName:'workflow_dispatch',inputProfile:'research',manifest,now}).tasks,'research')
+})
+
+test('successive research outages increase the 567 cooldown and retain Retry-After',()=>{
+ const retry=(consecutiveFailures,retryAfterAt)=>nextRetryTime({
+  checkedAt:'2026-12-01T03:00:00Z',errorCode:'EVIDENCE_HTTP_567',consecutiveFailures,retryAfterAt,
+ })
+ assert.equal(retry(1),'2026-12-01T04:00:00.000Z')
+ assert.equal(retry(4),'2026-12-01T06:00:00.000Z')
+ assert.equal(retry(6),'2026-12-01T09:00:00.000Z')
+ assert.equal(retry(1,'2026-12-01T11:00:00Z'),'2026-12-01T11:00:00.000Z')
 })
 
 test('practice delivery tracks listing schedules independently of the envelope timestamp',()=>{

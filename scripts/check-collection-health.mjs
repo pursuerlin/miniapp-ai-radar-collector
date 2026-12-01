@@ -30,13 +30,14 @@ export function collectionHealthReport(health, {automatic = false, now = Date.no
   const count = Math.max(source?.consecutiveFailures || 0, source?.qualityFailures || 0)
   const quality = source?.quality
   const code = task.errorCode || quality?.errorCode || (quality?.regressed ? 'QUALITY_REGRESSION' : 'SOURCE_DEGRADED')
-  // A usable verified snapshot continues to report degradation. Raise one workflow
-  // failure at the escalation threshold for these known source degradations.
   const usableResearch = id === 'research' && quality?.records > 0 && quality.details >= .9 * quality.records
-  const retainedResearch = code === 'EVIDENCE_HTTP_567' &&
+  // 567 retains the previous validated payload. Keep the degraded source
+  // visible without failing automatic publication while that payload is usable.
+  const retainedResearch = usableResearch && code === 'EVIDENCE_HTTP_567' &&
    health.datasets?.some(dataset => dataset.id === 'research' && dataset.freshness === 'fresh')
+  // The other known source degradations still escalate once at the threshold.
   const limitedDegradation =
-   (usableResearch && (code === 'EVIDENCE_VERSION_MISMATCH' || retainedResearch)) ||
+   (usableResearch && code === 'EVIDENCE_VERSION_MISMATCH') ||
    (id === 'media' && /^METADATA_(DOCUMENT_SCHEMA_CHANGED|IDENTITY_INVALID)$/.test(code) &&
     task.status === 'ok' && quality?.boards > 0 && quality.staleBoards === 0 && quality.publicBenchmarkErrors === 0)
   const repeated = limitedDegradation ? count === REPEATED_FAILURES : count >= REPEATED_FAILURES
@@ -44,7 +45,7 @@ export function collectionHealthReport(health, {automatic = false, now = Date.no
    id,
    label: SOURCE_LABELS[id] || id,
    code,
-   blocking: !automatic || critical || repeated,
+   blocking: !automatic || critical || (!retainedResearch && repeated),
   }
  })
  return {status: issues.some(issue => issue.blocking) ? 'failed' : issues.length ? 'degraded' : 'healthy', issues}

@@ -152,7 +152,15 @@ export async function refreshAll({root=project,runner=command,now=new Date().toI
   let research;try{research=await read(join(stage,'src/data/model-evidence.json'))}catch{}
   tasks.research={status:'skipped',collectedAt:research?.collectedAt}
   if(selected.includes('research')){
-   try{await runner('collect-model-evidence.mjs',stage);research=await read(join(stage,'src/data/model-evidence.json'));if(!validModelEvidence(research))throw Error('invalid research');tasks.research={status:research.status==='ok'?'ok':'stale',checkedAt:research.checkedAt,collectedAt:research.collectedAt,...(research.status==='ok'?{}:{errorCode:research.errors[0]?.code||'EVIDENCE_PARTIAL',lastError:'部分评测明细尚未核实，保留各条来源时间',retryAfterAt:research.retryAfterAt})}}
+   try{
+    await runner('collect-model-evidence.mjs',stage)
+    research=await read(join(stage,'src/data/model-evidence.json'))
+    if(!validModelEvidence(research))throw Error('invalid research')
+    const errorCode=research.errors[0]?.code||'EVIDENCE_PARTIAL'
+    const lastError=errorCode==='EVIDENCE_HTTP_567'?'评测源暂不可用，保留上次校验的数据':'部分评测明细尚未核实，保留各条来源时间'
+    tasks.research={status:research.status==='ok'?'ok':'stale',checkedAt:research.checkedAt,collectedAt:research.collectedAt,
+     ...(research.status==='ok'?{}:{errorCode,lastError,retryAfterAt:research.retryAfterAt})}
+   }
    catch(error){console.warn('EVIDENCE_COLLECTION_FAILED; independent sources retained');if(validModelEvidence(research)){research={...research,checkedAt:new Date().toISOString(),status:'stale',errors:[{key:'aihot',code:'EVIDENCE_COLLECTION_FAILED'}]};await writeFile(join(stage,'src/data/model-evidence.json'),JSON.stringify(research))}tasks.research={status:'stale',checkedAt:new Date().toISOString(),collectedAt:research?.collectedAt,errorCode:'EVIDENCE_COLLECTION_FAILED',lastError:'补充评测未更新，其他来源独立展示'}}
   }
 
