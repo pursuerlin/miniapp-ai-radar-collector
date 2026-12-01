@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import {collectionTasks,COLLECTION_TASKS} from './collection-profiles.mjs'
-import {sourcesNeedingRecovery,SOURCE_LABELS} from './collection-state.mjs'
+import {previousSourceState,sourcesNeedingRecovery,SOURCE_LABELS} from './collection-state.mjs'
 
 // GitHub's own schedule is best-effort: under load it delays or drops runs, and this
 // repository has seen gaps of 9.5 hours. An external timer can dispatch a heartbeat,
@@ -32,12 +32,18 @@ export function chooseScope({ eventName, schedule, inputProfile, heartbeat = fal
   // hides an AA outage, and an AA repair need not re-fetch the news archive.
   if(manifest?.sourceHealth){
     const automatic=eventName==='schedule'||external
-    const newsAge=(Date.parse(now)-Date.parse(manifest.datasets?.intelligence?.collectedAt))/60000
+    const nowMs=Date.parse(now)
+    const newsAge=(nowMs-Date.parse(manifest.datasets?.intelligence?.collectedAt))/60000
     const freshHeartbeat=external&&['news','approved'].includes(requested)&&Number.isFinite(newsAge)&&newsAge<HEARTBEAT_FRESH_MINUTES
-    let selected=freshHeartbeat?[]:collectionTasks(requested)
-    const repairs=automatic&&requested!=='approved'?sourcesNeedingRecovery(manifest,Date.parse(now)):[]
-    selected=COLLECTION_TASKS.filter(id=>selected.includes(id)||repairs.includes(id))
-    return {profile:requested,skip:!selected.length,tasks:selected.join(','),reason:repairs.length?'按来源补采：'+repairs.map(id=>SOURCE_LABELS[id]).join('、'):freshHeartbeat?'AI 资讯刚更新，跳过本次心跳':'按计划范围采集'}
+    const planned=freshHeartbeat?[]:collectionTasks(requested)
+    const repairs=automatic&&requested!=='approved'?sourcesNeedingRecovery(manifest,nowMs):[]
+    const research=previousSourceState(manifest,'research')
+    const deferResearch=automatic&&research?.status==='stale'&&research.errorCode==='EVIDENCE_HTTP_567'&&
+      Date.parse(research.nextRetryAt)>nowMs&&planned.includes('research')
+    const selected=COLLECTION_TASKS.filter(id=>(planned.includes(id)||repairs.includes(id))&&(!deferResearch||id!=='research'))
+    const reason=repairs.length?'按来源补采：'+repairs.map(id=>SOURCE_LABELS[id]).join('、'):
+      freshHeartbeat?'AI 资讯刚更新，跳过本次心跳':'按计划范围采集'
+    return {profile:requested,skip:!selected.length,tasks:selected.join(','),reason:reason+(deferResearch?'；AIHOT 模型评测等待重试':'')}
   }
   let profile = requested
   const notes = []

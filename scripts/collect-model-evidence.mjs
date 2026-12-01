@@ -73,7 +73,19 @@ export function createEvidenceClient({fetcher=curlResponse,wait=ms=>new Promise(
   try{response=await fetcher(url,{headers:{Accept:'text/markdown, text/html;q=0.8','User-Agent':'Mojing-AI-Radar/0.5 (+https://github.com/pursuerlin/miniapp-ai-radar)',...(revalidate?{'Cache-Control':'no-cache'}:{}),...(revalidate&&old?.etag?{'If-None-Match':old.etag}:{})},redirect:'error',signal:AbortSignal.timeout(15000)})}catch{throw fail('EVIDENCE_REQUEST_FAILED')}
   const age=Number(response.headers.get('cache-control')?.match(/(?:s-maxage|max-age)=(\d+)/)?.[1]||0);next=Math.max(next,Date.now()+interval)
   if(response.status===304&&old)return old.text
-  if(!response.ok){const error=fail('EVIDENCE_HTTP_'+response.status),retry=response.headers.get('retry-after');if(retry){const delay=/^\d+$/.test(retry)?Date.now()+Number(retry)*1000:Date.parse(retry);if(Number.isFinite(delay))error.retryAfterAt=new Date(Math.max(Date.now(),delay)).toISOString()}throw error}
+  if(!response.ok){
+   const error=fail('EVIDENCE_HTTP_'+response.status)
+   if(error.code===SOURCE_UNAVAILABLE){
+    error.requestNumber=count
+    error.requestPhase=path==='/leaderboard.md'?(revalidate?'final index':'initial index'):'model detail'
+   }
+   const retry=response.headers.get('retry-after')
+   if(retry){
+    const delay=/^\d+$/.test(retry)?Date.now()+Number(retry)*1000:Date.parse(retry)
+    if(Number.isFinite(delay))error.retryAfterAt=new Date(Math.max(Date.now(),delay)).toISOString()
+   }
+   throw error
+  }
   const reader=response.body.getReader(),parts=[];let size=0
   for(;;){const{done,value}=await reader.read();if(done)break;size+=value.length;if(size>3000000){await reader.cancel();throw fail('EVIDENCE_PAYLOAD_TOO_LARGE')}parts.push(value)}
   const text=Buffer.concat(parts).toString('utf8');if(/^\s*<script/i.test(text))throw fail('EVIDENCE_ACCESS_CHALLENGE');cache.set(url,{text,etag:response.headers.get('etag'),maxAge:age});return text
@@ -158,7 +170,8 @@ export async function collectModelEvidenceFile({root=process.cwd(),get}={}){
   const data={...previous,checkedAt:new Date().toISOString(),status:'stale',retryAfterAt:error.retryAfterAt,errors:[{key:'aihot',code}]}
   await writeFile(file+'.next',JSON.stringify(data)+'\n')
   await rename(file+'.next',file)
-  console.warn(code+'; retained previous evidence')
+  const request=error.requestPhase?` (${error.requestPhase}, request ${error.requestNumber})`:''
+  console.warn(code+request+'; retained previous evidence')
   return data
  }
 }

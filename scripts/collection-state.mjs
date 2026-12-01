@@ -7,7 +7,9 @@ const iso=value=>Number.isFinite(Date.parse(value))?new Date(value).toISOString(
 const structural=code=>/STRUCTURE_CHANGED|IDENTITY_(MISMATCH|INVALID)|ENDPOINT_MISMATCH|SCHEMA_INVALID|OUTPUT_INVALID|VERSION_UNVERIFIED|DETAILS_UNVERIFIED|REGISTRY|LICENSE|HTTP_40[134]/.test(code||'')
 export function nextRetryTime({checkedAt,consecutiveFailures=1,errorCode,retryAfterAt}={}){
  const time=Date.parse(checkedAt);if(!Number.isFinite(time))return null
- const minutes=/EVIDENCE_/.test(errorCode||'')?60:structural(errorCode)?360:[10,30,60,180,360][Math.min(4,Math.max(0,consecutiveFailures-1))]
+ const backoff=[10,30,60,180,360][Math.min(4,Math.max(0,consecutiveFailures-1))]
+ const minutes=errorCode==='EVIDENCE_HTTP_567'?Math.max(60,backoff):
+  /EVIDENCE_/.test(errorCode||'')?60:structural(errorCode)?360:backoff
  return new Date(Math.max(time+minutes*60000,Date.parse(retryAfterAt)||0)).toISOString()
 }
 export function previousSourceState(manifest,id){
