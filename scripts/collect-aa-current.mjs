@@ -93,11 +93,15 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
    await wait(retryDelayMs*attempt)
   }
  }
- let listed,indexVersion,releaseSchema
+ let listed,indexVersion,rankingIndexVersion,releaseSchema
  const ranking=await load(source,page=>{
   const models=parseAaModels(page.html)
   releaseSchema=isAaReleaseRanking(models)
-  indexVersion=parseAaIndexVersion(page.html)
+  rankingIndexVersion=parseAaIndexVersion(page.html)
+  // Release rankings may carry a stale or unrelated version marker while the
+  // current configuration pages already expose the active index. For this
+  // schema, derive the published version from independent detail-page anchors.
+  indexVersion=releaseSchema?undefined:rankingIndexVersion
   if(models.length<30)throw Error('AA 榜单身份或版本无法确认：模型列表缺失或不完整')
   if(!releaseSchema&&(!indexVersion||models.some(model=>!isAaModelSlug(model.slug))))throw Error('AA 榜单身份或版本无法确认：配置地址或指数版本缺失')
   if(releaseSchema&&new Set(models.map(model=>model.id)).size!==models.length)throw Error('AA 榜单身份或版本无法确认：配置 ID 重复')
@@ -167,7 +171,11 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
  data.provenance.requests=requests
  if(releaseSchema)data.provenance.versionAnchors=versionAnchors
  data.provenance.rankingFields={cost:'intelligenceIndexCostPerTask',speed:'outputSpeed',firstToken:'timeToFirstToken',firstAnswer:'timeToFirstAnswerToken'}
- if(releaseSchema)data.provenance.indexVersionStatus=parseAaIndexVersion(ranking.html)?'published':'verified-from-detail-pages'
+ if(releaseSchema){
+  data.provenance.indexVersionStatus='verified-from-detail-pages'
+  data.provenance.rankingIndexVersion=rankingIndexVersion||null
+  data.provenance.rankingDetailVersionMismatch=!!(rankingIndexVersion&&rankingIndexVersion!==indexVersion)
+ }
  if(supplementSlugs.length){const extra=await collectAaSupplements({data,slugs:supplementSlugs,load,toRow:currentAaRow,previousRows:[...previousRows,...previousAdditionalRows],previousIndexVersion});data.additionalRows=extra.additionalRows;data.provenance.supplementEvidence=extra.supplementEvidence;data.provenance.supplementErrors=extra.supplementErrors}
  return {data,rankingHtml:ranking.html}
 }
