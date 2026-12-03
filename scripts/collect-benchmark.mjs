@@ -34,10 +34,16 @@ export function parseAaCurrentModel(html){
  const model=flightValue(flightOf(html),'currentModel','{','}');
  return model&&typeof model.slug==='string'&&typeof model.name==='string'?model:null;
 }
-// Scores do not carry across index versions, and the page names its own version.
-// A page mentioning two versions is ambiguous, so it gets no label rather than a guess.
+// Prefer the visible server-rendered label. Hydration can include older index
+// labels from embedded history even when the page itself has one current version.
+// If the visible page has multiple versions, keep it ambiguous and fail closed.
 export function parseAaIndexVersion(html){
- const found=new Set([...flightOf(html).matchAll(/Artificial Analysis Intelligence Index (v\d+(?:\.\d+)*)/g)].map(m=>m[1]));
+ const pattern=/Artificial Analysis Intelligence Index\s+(v\d+(?:\.\d+)*)/g
+ const raw=String(html||'')
+ const visible=raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ')
+ const visibleVersions=new Set([...visible.matchAll(pattern)].map(m=>m[1]))
+ if(visibleVersions.size)return visibleVersions.size===1?[...visibleVersions][0]:''
+ const found=new Set([...flightOf(raw).matchAll(pattern)].map(m=>m[1]));
  return found.size===1?[...found][0]:'';
 }
 function weightIndex(models){
