@@ -102,6 +102,7 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
   // current configuration pages already expose the active index. For this
   // schema, derive the published version from independent detail-page anchors.
   indexVersion=releaseSchema?undefined:rankingIndexVersion
+  console.log(`AA 版本证据：schema=${releaseSchema?'release':'legacy'}，榜单版本=${rankingIndexVersion||'无唯一标记'}，模型数=${models.length}`)
   if(models.length<30)throw Error('AA 榜单身份或版本无法确认：模型列表缺失或不完整')
   if(!releaseSchema&&(!indexVersion||models.some(model=>!isAaModelSlug(model.slug))))throw Error('AA 榜单身份或版本无法确认：配置地址或指数版本缺失')
   if(releaseSchema&&new Set(models.map(model=>model.id)).size!==models.length)throw Error('AA 榜单身份或版本无法确认：配置 ID 重复')
@@ -110,7 +111,8 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
  const expectedById=new Map(listed.map(model=>[model.configurationId,model]))
  const accept=page=>{
   const detailVersion=parseAaIndexVersion(page.html)
-  if(!detailVersion||indexVersion&&detailVersion!==indexVersion)throw Error('AA 详情与榜单的指数版本不一致')
+  if(!detailVersion)throw Error(`AA 详情与榜单的指数版本不一致：详情页没有唯一版本标记（schema=${releaseSchema?'release':'legacy'}，榜单=${rankingIndexVersion||'unknown'}，已确认=${indexVersion||'unknown'}，详情=unknown，url=${page.url}）`)
+  if(indexVersion&&detailVersion!==indexVersion)throw Error(`AA 详情与榜单的指数版本不一致（schema=${releaseSchema?'release':'legacy'}，榜单=${rankingIndexVersion||'unknown'}，已确认=${indexVersion}，详情=${detailVersion}，url=${page.url}）`)
   if(releaseSchema){
    const models=parseAaModels(page.html)
    const accepted=[]
