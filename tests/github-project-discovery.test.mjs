@@ -60,6 +60,7 @@ test('release observations merge independently from Stars, and a fresh no-releas
  target.observedAt='2026-01-01T00:00:00Z';fused=mergePracticeResources(before,next).projects.find(r=>r.id===row.id);assert.equal(fused.stars,row.stars);assert.equal(fused.release.status,'none');assert.equal(validPracticeResources(mergePracticeResources(before,next)),true)
 })
 test('project library scope reveals verified task matches beyond the selected Trending period',()=>{
- const all=filterResources(data,{kind:'github',period:'all',task:'local'});assert.ok(all.length>0);assert.ok(all.every(r=>r.guide.tasks.includes('local')))
+ const match=structuredClone(data.projects.find(r=>r.guide));match.guide.tasks=['local'];match.trending=[]
+ const all=filterResources({...data,projects:[match]},{kind:'github',period:'all',task:'local'});assert.deepEqual(all,[match]);assert.ok(all.every(r=>r.guide.tasks.includes('local')))
  const unknown=structuredClone(data.projects[0]);delete unknown.guide;unknown.id='github:999999';unknown.githubId=999999;assert.ok(filterResources({...data,projects:[unknown]},{kind:'github',period:'all'}).length===1);assert.equal(filterResources({...data,projects:[unknown]},{kind:'github',period:'all',task:'local'}).length,0)
 })
