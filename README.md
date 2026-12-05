@@ -8,6 +8,7 @@ Data is published to https://pursuerlin.github.io/miniapp-ai-radar-data/radar/ a
 
 - News: every 30 minutes; model catalogue: every 4 hours; full collection: twice daily.
 - Automatic runs repair overdue sources independently and retain verified snapshots on source failure, without advancing their observation times.
+- The two-hour external heartbeat makes one lightweight AA configuration-list check. A changed model/configuration set triggers the existing full AA collector; score-only changes remain on the normal collection cadence.
 - GitHub scheduling is best effort. `workflow_dispatch` with `heartbeat=true` can fill a delayed news slot.
 - Tests run on code changes, separately from scheduled collection. Data updates do not build the mini-program.
 - Missing AA credentials stop requested media collection explicitly; they are never treated as a successful update.
