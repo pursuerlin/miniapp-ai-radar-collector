@@ -13,6 +13,7 @@ const rows = values => Array.isArray(values) && values.length > 0 &&
 // board with no score at all is a broken page, not an empty leaderboard.
 const aaRows = values => Array.isArray(values) && values.length > 0 &&
   values.every(r => rowShape(r) && (r.score === null || Number.isFinite(r.score))) &&
+  values.every(r => r.configuration === undefined || typeof r.configuration === 'string' && /^[a-z0-9][a-z0-9 _-]{0,47}$/i.test(r.configuration)) &&
   values.every(r=>r.releaseDate===undefined||r.releaseDate===null||validReleaseDate(r.releaseDate)) &&
   values.every(r => ['firstTokenLatency', 'firstAnswerLatency', 'endToEndLatency','priceInput','priceOutput','cacheReadPrice','cacheWritePrice','taskTimeSeconds','contextTokens','parametersBillions','activeParametersBillions'].every(key => r[key] === undefined || cost(r[key]))) &&
   values.every(r => ['inputModalities','outputModalities'].every(key=>r[key]===undefined||Array.isArray(r[key])&&r[key].every(value=>['text','image','speech','video'].includes(value)))) &&

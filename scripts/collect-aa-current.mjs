@@ -33,6 +33,12 @@ function releaseConfigurations(models,previousRows){
 export function currentAaRow(listed,verified){
  const model=verified?.model
  if(model&&((listed.configurationId?model.release?.slug!==listed.release.slug||model.id!==listed.configurationId:model.slug!==listed.slug)||model.name!==listed.name))throw Error(`AA 配置身份不一致: ${listed.slug}`)
+ // The detail record describes this run. Release.defaultEffort describes the
+ // model's default and can differ from the effort used for the score.
+ const effort=model?.effort?.label
+ const nameHasConfiguration=model?.release?.name
+  ? listed.name!==model.release.name
+  : /\([^()]+\)\s*$/.test(listed.name)
  const row={id:listed.rowId||model?.slug||(listed.configurationId?`aa-${listed.configurationId}`:listed.slug),name:listed.name,provider:model?.creator?.name||listed.modelCreatorName||'',
   score:number(model?.intelligenceIndex??listed.intelligenceIndex),context:context(model?.contextWindowTokens??listed.contextWindowTokens),
   openWeight:model?.isOpenWeights??listed.isOpenWeights,provisional:false,performanceVersion:'v3',
@@ -42,6 +48,8 @@ export function currentAaRow(listed,verified){
   speed:number(model?.headline?.outputSpeed),firstTokenLatency:number(model?.headline?.timeToFirstToken),
   firstAnswerLatency:number(model?.headline?.timeToFirstAnswerToken),
   latency:number(model?.headline?.timeToFirstAnswerToken)}
+ // Keep qualifiers already present in AA names, including fallback variants.
+ if(!nameHasConfiguration&&typeof effort==='string'&&/^[a-z0-9][a-z0-9 _-]{0,47}$/i.test(effort.trim()))row.configuration=effort.trim()
  if(!model){
   if(!listed.configurationId)return row
   return {...row,sourceModelId:listed.configurationId,metricSource:'ranking',metricsSourceUrl:source,cost:number(listed.intelligenceIndexCostPerTask),

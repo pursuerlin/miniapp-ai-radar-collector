@@ -70,6 +70,26 @@ const releaseModels=()=>Array.from({length:30},(_,i)=>({id:`configuration-${i}`,
  modelCreatorName:'Example',contextWindowTokens:1000000,isOpenWeights:false,intelligenceIndexCostPerTask:0,price1mInputTokens:0,price1mOutputTokens:null,outputSpeed:20,timeToFirstToken:1,timeToFirstAnswerToken:2}))
 const releaseDetails=models=>models.map(m=>({...m,slug:`${m.release.slug}-effort-${m.name.match(/Effort (\d+)/)[1]}`,headline:{outputSpeed:20,timeToFirstToken:1,timeToFirstAnswerToken:2},intelligenceIndexCostPerTask:{cost:{total:0}}}))
 
+test('AA collects the verified configuration effort when the model name omits it',async()=>{
+ const models=releaseModels(),details=releaseDetails(models)
+ for(const [index,label] of [[0,'max'],[5,undefined],[10,'<markup>'],[15,'high']]){
+  const name=index===15?'Release 3 (High, Default Fallback)':models[index].release.name
+  models[index].name=details[index].name=name
+  details[index].release={...details[index].release,defaultEffort:{label:'medium'}}
+  if(label)details[index].effort={label}
+ }
+ const {data,rankingHtml}=await collectCurrentAa({fetchPage:async url=>url.endsWith('/leaderboards/models')
+  ?releaseFlight(models):flight(details.filter(m=>url.endsWith('/'+m.release.slug)))})
+ assert.equal(data.rows[0].configuration,'max')
+ assert.equal(data.rows[0].name,models[0].name)
+ assert.equal(data.rows[5].configuration,undefined,'the release default is not a tested effort')
+ assert.equal(data.rows[10].configuration,undefined,'malformed labels stay absent')
+ assert.equal(data.rows[15].name,'Release 3 (High, Default Fallback)')
+ assert.equal(data.rows[15].configuration,undefined,'the existing name carries the full qualifier')
+ assert.equal(validBenchmark(data),true)
+ assertBenchmarkMatchesArchive(data,rankingHtml)
+})
+
 test('release URLs keep separate configuration UUIDs, reuse page requests and preserve existing client IDs',async()=>{
  const models=releaseModels(),calls=[]
  const result=await collectCurrentAa({previousRows:[{id:'old-effort-link',sourceModelId:models[1].id,name:models[1].name}],fetchPage:async url=>{
