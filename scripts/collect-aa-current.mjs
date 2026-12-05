@@ -8,6 +8,8 @@ const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?va
 const context=value=>!number(value)?'—':value>=1e6?`${Number((value/1e6).toFixed(2))}M`:value>=1e3?`${Number((value/1e3).toFixed(1))}k`:String(value)
 const modalities=(model,prefix)=>['Text','Image','Speech','Video'].filter(key=>model[`${prefix}Modality${key}`]===true).map(key=>key.toLowerCase())
 const configurationKey=model=>model.configurationId||model.slug
+// Keep the qualifiers the client already reads from the official model name.
+const namedConfiguration=/\((?:non-reasoning|low|medium|high|xhigh|max)(?: with fallback|, default fallback)?\)\s*$/i
 
 function cacheWritePriceFields(listed,verified){
  const detailPrice=number(verified?.model?.cacheWritePrice)
@@ -30,15 +32,13 @@ function releaseConfigurations(models,previousRows){
  return models.map(model=>({...model,slug:model.release.slug,configurationId:model.id,rowId:prior(model)}))
 }
 
-export function currentAaRow(listed,verified){
+export function currentAaRow(listed,verified,effortLabel){
  const model=verified?.model
  if(model&&((listed.configurationId?model.release?.slug!==listed.release.slug||model.id!==listed.configurationId:model.slug!==listed.slug)||model.name!==listed.name))throw Error(`AA 配置身份不一致: ${listed.slug}`)
- // The detail record describes this run. Release.defaultEffort describes the
+ // The detail record describes this run. release.defaultEffort describes the
  // model's default and can differ from the effort used for the score.
- const effort=model?.effort?.label
- const nameHasConfiguration=model?.release?.name
-  ? listed.name!==model.release.name
-  : /\([^()]+\)\s*$/.test(listed.name)
+ const rawEffort=model?.effort?.label??effortLabel
+ const effort=typeof rawEffort==='string'?rawEffort.trim():''
  const row={id:listed.rowId||model?.slug||(listed.configurationId?`aa-${listed.configurationId}`:listed.slug),name:listed.name,provider:model?.creator?.name||listed.modelCreatorName||'',
   score:number(model?.intelligenceIndex??listed.intelligenceIndex),context:context(model?.contextWindowTokens??listed.contextWindowTokens),
   openWeight:model?.isOpenWeights??listed.isOpenWeights,provisional:false,performanceVersion:'v3',
@@ -48,8 +48,7 @@ export function currentAaRow(listed,verified){
   speed:number(model?.headline?.outputSpeed),firstTokenLatency:number(model?.headline?.timeToFirstToken),
   firstAnswerLatency:number(model?.headline?.timeToFirstAnswerToken),
   latency:number(model?.headline?.timeToFirstAnswerToken)}
- // Keep qualifiers already present in AA names, including fallback variants.
- if(!nameHasConfiguration&&typeof effort==='string'&&/^[a-z0-9][a-z0-9 _-]{0,47}$/i.test(effort.trim()))row.configuration=effort.trim()
+ if(!namedConfiguration.test(listed.name)&&/^[a-z0-9][a-z0-9 _-]{0,47}$/i.test(effort))row.configuration=effort
  if(!model){
   if(!listed.configurationId)return row
   return {...row,sourceModelId:listed.configurationId,metricSource:'ranking',metricsSourceUrl:source,cost:number(listed.intelligenceIndexCostPerTask),
@@ -68,8 +67,12 @@ export function currentAaRow(listed,verified){
    knowledgeAccuracy:number(model.omniscienceAccuracy),hallucinationRate:number(model.omniscienceHallucinationRate)}}
 }
 
-export function buildCurrentAaData(listed,verified,{collectedAt,indexVersion,assets=[],errors=[],strictLeaderDetails=true,previousRows=[],previousIndexVersion}={}){
- const rows=listed.map(model=>currentAaRow(model,verified.get(configurationKey(model))))
+export function buildCurrentAaData(listed,verified,{collectedAt,indexVersion,assets=[],errors=[],strictLeaderDetails=true,previousRows=[],previousIndexVersion,effortDetails=new Map()}={}){
+ const rows=listed.map(model=>{
+  const key=configurationKey(model)
+  const effortDetail=effortDetails.get(key)
+  return currentAaRow(model,verified.get(key),effortDetail?.indexVersion===indexVersion?effortDetail?.label:undefined)
+ })
  if(rows.length<30||new Set(rows.map(row=>row.id)).size!==rows.length||rows.filter(row=>row.score!==null).length<30)throw Error('AA 当前数据覆盖校验失败')
  if(previousRows.length>=30&&rows.length<previousRows.length*.65)throw Error('AA 当前数据覆盖校验失败：记录数量异常下降')
  const previouslyRanked=previousRows.filter(r=>r.score!==null).length
@@ -86,7 +89,7 @@ export function buildCurrentAaData(listed,verified,{collectedAt,indexVersion,ass
 }
 
 export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,retryDelayMs=1000,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),previousRows=[],previousIndexVersion,minVersionAnchors=2,onProgress=()=>{},supplementSlugs=[],previousAdditionalRows=[]}={}){
- const assets=[],errors=[],verified=new Map(),versionAnchors=[],requests={attempts:0,retries:0}
+ const assets=[],errors=[],verified=new Map(),effortDetails=new Map(),versionAnchors=[],requests={attempts:0,retries:0}
  const load=async(url,validate=()=>{})=>{
   for(let attempt=1;attempt<=maxAttempts;attempt++)try{
    requests.attempts++;if(attempt>1)requests.retries++
@@ -123,7 +126,7 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
   if(indexVersion&&detailVersion!==indexVersion)throw Error(`AA 详情与榜单的指数版本不一致（schema=${releaseSchema?'release':'legacy'}，榜单=${rankingIndexVersion||'unknown'}，已确认=${indexVersion}，详情=${detailVersion}，url=${page.url}）`)
   if(releaseSchema){
    const models=parseAaModels(page.html)
-   const accepted=[]
+   const accepted=[],acceptedEfforts=[]
    for(const model of models){
     const expected=expectedById.get(model.id)
     if(!expected)continue
@@ -132,10 +135,16 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
     // join only the same UUID and score, never a release's default configuration.
     if(number(model.intelligenceIndex)!==number(expected.intelligenceIndex))throw Error(`AA 配置得分不一致: ${model.id}`)
     if(model.headline)accepted.push([model.id,{model,url:page.url,fetchedAt:page.fetchedAt}])
+    // The configuration's release page can publish effort before its
+    // performance metrics are available. Keep metric coverage independent.
+    if(typeof model.effort?.label==='string'&&page.url===`https://artificialanalysis.ai/models/${expected.slug}`){
+     acceptedEfforts.push([model.id,{label:model.effort.label,indexVersion:detailVersion}])
+    }
    }
    if(!models.length)throw Error('AA 详情模型列表缺失或不完整')
    if(accepted.length){indexVersion=detailVersion;page.verifiedConfigurations=accepted.length}
    for(const [id,entry] of accepted)verified.set(id,entry)
+   for(const [id,entry] of acceptedEfforts)effortDetails.set(id,entry)
    return
   }
   const current=parseAaCurrentModel(page.html)
@@ -177,7 +186,7 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
    done++;if(done%25===0||done===listed.length)onProgress({done,total:listed.length,verified:verified.size})
   }
  }))
- const data=buildCurrentAaData(listed,verified,{collectedAt:new Date().toISOString(),indexVersion,assets,errors,strictLeaderDetails:!releaseSchema,previousRows,previousIndexVersion})
+ const data=buildCurrentAaData(listed,verified,{collectedAt:new Date().toISOString(),indexVersion,assets,errors,strictLeaderDetails:!releaseSchema,previousRows,previousIndexVersion,effortDetails})
  data.provenance.requests=requests
  if(releaseSchema)data.provenance.versionAnchors=versionAnchors
  data.provenance.rankingFields={cost:'intelligenceIndexCostPerTask',speed:'outputSpeed',firstToken:'timeToFirstToken',firstAnswer:'timeToFirstAnswerToken'}

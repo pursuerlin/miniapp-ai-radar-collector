@@ -70,14 +70,22 @@ const releaseModels=()=>Array.from({length:30},(_,i)=>({id:`configuration-${i}`,
  modelCreatorName:'Example',contextWindowTokens:1000000,isOpenWeights:false,intelligenceIndexCostPerTask:0,price1mInputTokens:0,price1mOutputTokens:null,outputSpeed:20,timeToFirstToken:1,timeToFirstAnswerToken:2}))
 const releaseDetails=models=>models.map(m=>({...m,slug:`${m.release.slug}-effort-${m.name.match(/Effort (\d+)/)[1]}`,headline:{outputSpeed:20,timeToFirstToken:1,timeToFirstAnswerToken:2},intelligenceIndexCostPerTask:{cost:{total:0}}}))
 
-test('AA collects the verified configuration effort when the model name omits it',async()=>{
+test('AA preserves exact effort even without performance metrics or with notes in the model name',async()=>{
  const models=releaseModels(),details=releaseDetails(models)
- for(const [index,label] of [[0,'max'],[5,undefined],[10,'<markup>'],[15,'high']]){
-  const name=index===15?'Release 3 (High, Default Fallback)':models[index].release.name
+ const names={15:'Release 3 (High, Default Fallback)',20:'Release 4 (Max, Based on another model)',26:'Standalone release'}
+ for(const [index,label] of [[0,'max'],[5,undefined],[10,'<markup>'],[15,'high'],[20,'max'],[25,'high'],[26,'max']]){
+  const name=names[index]||models[index].release.name
   models[index].name=details[index].name=name
   details[index].release={...details[index].release,defaultEffort:{label:'medium'}}
   if(label)details[index].effort={label}
  }
+ // Both rows lack performance, but only the first has matching score evidence.
+ delete details[25].headline
+ delete details[26].headline
+ models[26].release={slug:'standalone-release',name:names[26]}
+ details[26].release=models[26].release
+ details[26].slug='standalone-release'
+ details[26].intelligenceIndex+=1
  const {data,rankingHtml}=await collectCurrentAa({fetchPage:async url=>url.endsWith('/leaderboards/models')
   ?releaseFlight(models):flight(details.filter(m=>url.endsWith('/'+m.release.slug)))})
  assert.equal(data.rows[0].configuration,'max')
@@ -86,6 +94,12 @@ test('AA collects the verified configuration effort when the model name omits it
  assert.equal(data.rows[10].configuration,undefined,'malformed labels stay absent')
  assert.equal(data.rows[15].name,'Release 3 (High, Default Fallback)')
  assert.equal(data.rows[15].configuration,undefined,'the existing name carries the full qualifier')
+ assert.equal(data.rows[20].name,names[20])
+ assert.equal(data.rows[20].configuration,'max')
+ assert.equal(data.rows[25].configuration,'high')
+ assert.equal(data.rows[25].detailStatus,'unavailable')
+ assert.equal(data.rows[25].speed,models[25].outputSpeed,'performance still comes from the ranking')
+ assert.equal(data.rows[26].configuration,undefined,'an unverified detail contributes no effort')
  assert.equal(validBenchmark(data),true)
  assertBenchmarkMatchesArchive(data,rankingHtml)
 })
