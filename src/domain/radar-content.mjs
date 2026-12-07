@@ -1,5 +1,6 @@
 import {AIHOT_PERMISSION,aihotUrl,aihotOriginalUrl} from './aihot.mjs'
 import {canonicalUrl} from './urls.mjs'
+import {QUOTA_FILE,validQuotaSnapshot,compactQuotaSnapshot} from './quota-monitor.mjs'
 
 // These are Mojing's title-based subscriptions, not AIHOT's website topic assignments.
 export const radarTopics=[
@@ -110,6 +111,7 @@ export function validRadarEvent(e){
 }
 export function validRadarPayload(value,type){
  if(value?.schemaVersion!==1||value.type!==type||!date(value.checkedAt))return false
+ if(type==='quota')return validQuotaSnapshot(value)
  if(type==='selected')return ['24h','7d'].includes(value.window)&&Array.isArray(value.items)&&value.items.every(e=>validRadarEvent(e)&&e.articles[0].selected===true)
  if(type==='hot')return Array.isArray(value.items)&&new Set(value.items.map(h=>h.rank)).size===value.items.length&&value.items.every(h=>Number.isInteger(h.rank)&&h.rank>0&&h.rank<=10&&validRadarEvent(h.event))
  if(type==='archive')return ['daily','weekly','monthly'].every(kind=>Array.isArray(value[kind])&&value[kind].every(row=>validEdition(kind,row.key)&&typeof row.headline==='string'))
@@ -121,5 +123,6 @@ export function validRadarPayload(value,type){
 export function compactRadarLaunch(payloads){
  const selected=payloads['radar-selected-24h.json'],hot=payloads['radar-hot.json'],archive=payloads['radar-archive.json']
  const reports=Object.fromEntries(['daily','weekly'].flatMap(kind=>{const row=archive?.[kind]?.[0],key=row&&`radar-report-${kind}-${row.key}.json`;return key&&payloads[key]?[[key,payloads[key]]]:[]}))
- return {...reports,...(selected?{'radar-selected-24h.json':{...selected,preview:true,items:selected.items.slice(0,5)}}:{}),...(hot?{'radar-hot.json':{...hot,preview:true,items:hot.items.slice(0,3).map(h=>({...h,event:{...h.event,story:h.event.story?{...h.event.story,reports:h.event.story.reports.slice(0,3),related:[],storyline:[]}:null}}))}}:{}),...(archive?{'radar-archive.json':{...archive,preview:true,daily:archive.daily.slice(0,1),weekly:archive.weekly.slice(0,1),monthly:archive.monthly.slice(0,1)}}:{})}
+ const quota=compactQuotaSnapshot(payloads[QUOTA_FILE])
+ return {...reports,...(quota?{[QUOTA_FILE]:quota}:{}),...(selected?{'radar-selected-24h.json':{...selected,preview:true,items:selected.items.slice(0,5)}}:{}),...(hot?{'radar-hot.json':{...hot,preview:true,items:hot.items.slice(0,3).map(h=>({...h,event:{...h.event,story:h.event.story?{...h.event.story,reports:h.event.story.reports.slice(0,3),related:[],storyline:[]}:null}}))}}:{}),...(archive?{'radar-archive.json':{...archive,preview:true,daily:archive.daily.slice(0,1),weekly:archive.weekly.slice(0,1),monthly:archive.monthly.slice(0,1)}}:{})}
 }

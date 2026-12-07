@@ -64,6 +64,7 @@
     "src/domain/practice-resources.mjs",
     "src/domain/providers.mjs",
     "src/domain/public-benchmarks.mjs",
+    "src/domain/quota-monitor.mjs",
     "src/domain/radar-cache.mjs",
     "src/domain/radar-content.mjs",
     "src/domain/radar-search.mjs",

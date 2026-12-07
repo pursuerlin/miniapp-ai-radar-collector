@@ -4,8 +4,26 @@ import {createAihotClient} from './collect-aihot.mjs'
 import {aihotArticle,aihotEvent,aihotReport} from '../src/domain/aihot.mjs'
 import {reportKey,validRadarPayload,compactRadarLaunch,dedupeRadarEvents,rebuildRadarTopics} from '../src/domain/radar-content.mjs'
 import {buildRadarSearchIndex,encodeRadarSearchIndex} from '../src/domain/radar-search.mjs'
+import {QUOTA_FILE,QUOTA_PRODUCTS,quotaProductSnapshot,validQuotaSnapshot} from '../src/domain/quota-monitor.mjs'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const read=async file=>{try{return JSON.parse(await readFile(file,'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}}
+export async function collectQuota(get, previous, onFailure = () => {}) {
+ const products={}
+ for(const {id} of QUOTA_PRODUCTS){
+  const prior=previous?.products[id]
+  try{
+   const current=quotaProductSnapshot(await get(`/${id}-resets`,{maxAge:10*60e3}))
+   if(prior&&current.checkedAt<prior.checkedAt)throw Error('QUOTA_SOURCE_REGRESSED')
+   products[id]=current
+  }catch(error){
+   onFailure(id,error)
+   if(prior)products[id]={...prior,health:'retained'}
+  }
+ }
+ const times=Object.values(products).map(product=>product.checkedAt).sort()
+ if(!times.length)throw Error('QUOTA_UNAVAILABLE')
+ return {schemaVersion:1,type:'quota',checkedAt:times.at(-1),products}
+}
 export async function collectRadarContent({client,now=new Date().toISOString(),wait=pause}={}){
  await mkdir('public/radar',{recursive:true});await mkdir('.cache/aihot',{recursive:true})
  const cache=await read('.cache/aihot/radar-http.json')||{}
@@ -60,6 +78,13 @@ export async function collectRadarContent({client,now=new Date().toISOString(),w
    console.log(`Radar archive: ${kind} ${archive[kind].length} issues`)
   }
   add('radar-archive.json',archive)
+ })
+ await collect('quota',async()=>{
+  const previous=await read('public/radar/'+QUOTA_FILE)
+  add(QUOTA_FILE,await collectQuota(get,validQuotaSnapshot(previous)?previous:null,(id,error)=>{
+   failures.push('quota-'+id)
+   console.warn(`Radar quota ${id}: ${error.message}`)
+  }))
  })
  // A failed module keeps its complete previous snapshot. Successful ones replace it.
  for(const file of await readdir('public/radar'))if(file.startsWith('radar-')&&file.endsWith('.json')&&!payloads[file]){const old=await read('public/radar/'+file);if(validRadarPayload(old,old?.type))payloads[file]=old}

@@ -1,6 +1,8 @@
 import {validRadarPayload,validEdition,topicInfo} from './radar-content.mjs'
 import {validRadarSearchIndex} from './radar-search.mjs'
+import {QUOTA_FILE} from './quota-monitor.mjs'
 export function radarFileType(file){
+ if(file===QUOTA_FILE)return 'quota'
  if(file==='radar-search.json')return 'search'
  if(/^radar-selected-(24h|7d)\.json$/.test(file))return 'selected'
  if(file==='radar-hot.json')return 'hot'

@@ -4,6 +4,7 @@ import {pathToFileURL} from 'node:url'
 import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {PUBLIC_CORE_FILES,readPublicPayloads,validatePublicPayloads} from './validate-public-data.mjs'
+import {QUOTA_FILE} from '../src/domain/quota-monitor.mjs'
 
 // Pages can reach a terminal failure while the CDN still serves the last good snapshot.
 export async function failedPagesRun(sha, {fetcher=fetch,token=process.env.GH_TOKEN}={}) {
@@ -32,7 +33,7 @@ export async function verifyPublishedData({
  wait=ms=>new Promise(r=>setTimeout(r,ms)), now=()=>Date.now(), checkPagesFailure,
 }={}){
  validatePublicPayloads(expected)
- const files=[...PUBLIC_CORE_FILES,...['changes.json','catalog-baseline.json'].filter(name=>expected[name]),...(expected['practice-resources.json']?['practice-resources.json']:[]),...(expected['manifest.json'].datasets.media?['media-leaderboards.json']:[]),...(expected['manifest.json'].datasets.research?['model-evidence.json']:[])]
+ const files=[...PUBLIC_CORE_FILES,...(expected[QUOTA_FILE]?[QUOTA_FILE]:[]),...['changes.json','catalog-baseline.json'].filter(name=>expected[name]),...(expected['practice-resources.json']?['practice-resources.json']:[]),...(expected['manifest.json'].datasets.media?['media-leaderboards.json']:[]),...(expected['manifest.json'].datasets.research?['model-evidence.json']:[])]
  const endpoint=new URL(baseUrl);if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password)throw Error('PUBLIC_VERIFY_URL_INVALID')
  const generatedAt=expected['manifest.json'].generatedAt
  const deadline=now()+maxDurationMs
