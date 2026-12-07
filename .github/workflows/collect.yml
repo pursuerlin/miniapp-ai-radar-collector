@@ -1,8 +1,9 @@
 name: Collect and publish radar data
-run-name: ${{ inputs.heartbeat && '心跳采集' || (github.event_name == 'schedule' && '定时采集' || '手动采集') }}
+run-name: ${{ (inputs.profile == 'quota' || github.event.schedule == '25,55 * * * *') && '额度专项采集' || inputs.heartbeat && '心跳采集' || (github.event_name == 'schedule' && '定时采集' || '手动采集') }}
 on:
   schedule:
     - cron: '11,41 * * * *'
+    - cron: '25,55 * * * *'
     - cron: '7 0,4,8,12,16,20 * * *'
     - cron: '37 0,12 * * *'
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
       profile:
         description: Collection scope
         type: choice
-        options: [all, catalog, news, aa, livebench, media, research, evaluation, skills]
+        options: [all, catalog, news, aa, livebench, media, research, evaluation, skills, quota]
         default: news
       heartbeat:
         description: Skip news if recently refreshed
@@ -66,7 +67,11 @@ jobs:
       - name: Publish only validated public JSON
         if: steps.collect.outputs.publish == 'true'
         run: |
-          node scripts/sync-public-radar.mjs public/radar state/data-site/public/radar
+          if [ "${{ steps.collect.outputs.quota_only }}" = "true" ]; then
+            cp public/radar/radar-quota.json state/data-site/public/radar/radar-quota.json
+          else
+            node scripts/sync-public-radar.mjs public/radar state/data-site/public/radar
+          fi
           cd state/data-site
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -84,7 +89,7 @@ jobs:
           export PUBLIC_DATA_SHA=$(git -C state/data-site rev-parse HEAD)
           node scripts/verify-published-data.mjs
       - name: Report selected source health
-        if: steps.collect.outputs.publish == 'true'
+        if: steps.collect.outputs.publish == 'true' && steps.collect.outputs.quota_only != 'true'
         env:
           AUTOMATIC_COLLECTION: ${{ github.event_name == 'schedule' || inputs.heartbeat }}
         run: node scripts/check-collection-health.mjs

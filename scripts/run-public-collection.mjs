@@ -4,10 +4,32 @@ import {hasMatchingAaArchive} from './aa-source-proof.mjs'
 import {chooseScope} from './choose-collection-scope.mjs'
 import {refreshAll} from './refresh-data.mjs'
 import {collectPracticeResources,createResourceClient,writePracticeResources,practiceResourcesDue} from './collect-practice-resources.mjs'
-import {validateCandidate} from './validate-public-data.mjs'
+import {readPublicPayloads,validateCandidate,validatePublicPayloads} from './validate-public-data.mjs'
+import {refreshQuotaCandidate} from './refresh-quota.mjs'
+import {QUOTA_PRODUCTS,quotaSourceFresh} from '../src/domain/quota-monitor.mjs'
 import {failedCollectedSources} from './check-collection-health.mjs'
 import {probeAaIndex} from './probe-aa-index.mjs'
-const env=process.env,requested=env.INPUT_PROFILE||'news',manifest=JSON.parse(await readFile('src/data/manifest.json','utf8'))
+const env=process.env
+const quotaSchedule=env.EVENT_NAME==='schedule'&&env.EVENT_SCHEDULE==='25,55 * * * *'
+const requested=quotaSchedule?'quota':env.INPUT_PROFILE||'news'
+if(requested==='quota'){
+ const {skipped,snapshot}=await refreshQuotaCandidate({force:!quotaSchedule})
+ const products=QUOTA_PRODUCTS.map(({id,name})=>{
+  const data=snapshot.products[id]
+  return {name,checkedAt:data?.checkedAt||null,available:data?.events.length??null,status:quotaSourceFresh(data)?'正常':data?.health==='retained'?'保留上次数据':'待核实'}
+ })
+ await writeFile('.collection-result.json',JSON.stringify({requested,skipped,products})+'\n')
+ if(!skipped){
+  const report=validatePublicPayloads(await readPublicPayloads('public/radar'))
+  await writeFile('.candidate-verification.json',JSON.stringify({...report,quota:snapshot.checkedAt},null,2)+'\n')
+ }
+ const summary=['## 额度公告','',skipped?'最近核对仍在更新窗口内，未重新采集。':'完成额度文件校验，等待公开地址核验。','',...products.map(row=>`- ${row.name} · ${row.status} · ${row.checkedAt||'暂无核对'}`)].join('\n')
+ console.log(summary)
+ if(env.GITHUB_STEP_SUMMARY)await appendFile(env.GITHUB_STEP_SUMMARY,'\n'+summary+'\n')
+ if(env.GITHUB_OUTPUT)await appendFile(env.GITHUB_OUTPUT,`publish=${!skipped}\nquota_only=true\n`)
+ process.exit(0)
+}
+const manifest=JSON.parse(await readFile('src/data/manifest.json','utf8'))
 if(!['all','catalog','news','aa','livebench','media','research','evaluation','skills'].includes(requested))throw Error('COLLECTION_PROFILE_INVALID')
 let decision=requested==='skills'?{profile:'news',skip:true,tasks:'',reason:'仅刷新 Skill 与 GitHub'}:chooseScope({eventName:env.EVENT_NAME,schedule:env.EVENT_SCHEDULE,inputProfile:requested,heartbeat:env.HEARTBEAT,manifest})
 let aaProbe=null
