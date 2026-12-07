@@ -14,6 +14,7 @@ export async function collectQuota(get, previous, onFailure = () => {}) {
   try{
    const current=quotaProductSnapshot(await get(`/${id}-resets`,{maxAge:10*60e3}))
    if(prior&&current.checkedAt<prior.checkedAt)throw Error('QUOTA_SOURCE_REGRESSED')
+   if(prior&&current.health!=='healthy')throw Error('QUOTA_SOURCE_UNVERIFIED')
    products[id]=current
   }catch(error){
    onFailure(id,error)

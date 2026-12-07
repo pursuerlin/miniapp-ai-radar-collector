@@ -12,6 +12,7 @@ export const QUOTA_STATUS = {
 }
 
 const healthValues = ['healthy', 'delayed', 'attention', 'unknown', 'retained']
+const freshnessMs = 3600e3
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000
 const idPattern = /^[a-zA-Z0-9-]{1,100}$/
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/
@@ -76,17 +77,26 @@ export function quotaSpotlight(event, now = Date.now(), checkedAt = '') {
   if (status !== 'announced' && status !== 'in_progress') return null
   const window = event.window
   if (status === 'in_progress' && !window?.estimated && (!window || window.deadline || Date.parse(window.from) <= now)) {
-    const proofIsRecent = iso(checkedAt) && now - Date.parse(checkedAt) <= 3600e3
-    return window?.through || window?.dayOnly || window?.deadline || proofIsRecent ? '生效中' : null
+    return quotaSourceFresh({ checkedAt, health: 'healthy' }, now) ? '生效中' : null
   }
   if (!window) return null
   return window.estimated ? '预计生效' : '已预告'
 }
 
+export function quotaSourceFresh(product, now = Date.now()) {
+  if (product?.health !== 'healthy' || !iso(product.checkedAt)) return false
+  const age = now - Date.parse(product.checkedAt)
+  return age >= -300000 && age <= freshnessMs
+}
+
 export function quotaProductSnapshot(raw) {
   if (raw?.schemaVersion !== 1 || raw.timezone !== 'Asia/Shanghai' || !iso(raw.checkedAt) || !Array.isArray(raw.events) || raw.count !== raw.events.length) throw Error('QUOTA_SNAPSHOT_INVALID')
-  const events = (/** @type {unknown[]} */ (raw.events)).map(quotaEvent).sort((a, b) => eventSortTime(b).localeCompare(eventSortTime(a))).slice(0, 120)
-  return { checkedAt: new Date(raw.checkedAt).toISOString(), health: healthValues.slice(0, -1).includes(raw.monitor?.status) ? raw.monitor.status : 'unknown', events }
+  const checkedAt = Object.hasOwn(raw.monitor || {}, 'lastVerifiedAt') ? time(raw.monitor.lastVerifiedAt) : time(raw.checkedAt)
+  if (!checkedAt || checkedAt > time(raw.checkedAt)) throw Error('QUOTA_UNVERIFIED')
+  const events = (/** @type {unknown[]} */ (raw.events)).map(quotaEvent)
+  if (new Set(events.map(event => event.id)).size !== events.length) throw Error('QUOTA_EVENT_DUPLICATE')
+  events.sort((a, b) => eventSortTime(b).localeCompare(eventSortTime(a)))
+  return { checkedAt, health: healthValues.slice(0, -1).includes(raw.monitor?.status) ? raw.monitor.status : 'unknown', events: events.slice(0, 120) }
 }
 
 function eventSortTime(event) {
