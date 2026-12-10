@@ -24,9 +24,14 @@ export function aihotArticle(item,checkedAt,{fallbackTime,sectionLabel}={}){
  const source=aihotSource({...item,links:{...item.links,original:item.links.original.replace(/^http:/,'https:')}},checkedAt)
  const sourcePublishedAt=date(item.publishedAt)?item.publishedAt:null
  const discoveredAt=date(item.discoveredAt)?item.discoveredAt:null
- const publishedAt=sourcePublishedAt||discoveredAt||fallbackTime
- if(!date(publishedAt))throw Error('AIHOT_ITEM_TIME_INVALID')
- return {id:clean(item.id)||item.links.aihot.split('/').pop(),title:clean(item.title),originalTitle:clean(item.originalTitle),summary:clean(item.summary),reason:clean(item.reason),url:canonicalUrl(item.links.aihot),originalUrl:canonicalUrl(item.links.original),...(!canonicalUrl(item.links.original)?{externalOriginalUrl:item.links.original}:{}),publishedAt,sourcePublishedAt,discoveredAt,datePrecision:sourcePublishedAt?'source':discoveredAt?'discovered':'report',sourceId:source.id,originalSourceName:source.name,family:source.family,kind:source.kind,provider:'aihot',category:item.category||null,sectionLabel:sectionLabel||'',selected:item.selected===true,contentMode:'licensed-summary',contentType:'news',translationStatus:'original',evidenceRole:'discovery',rights:aihotRights(item.links.aihot,checkedAt)}
+ const rawPublishedAt=sourcePublishedAt||discoveredAt||fallbackTime
+ if(!date(rawPublishedAt))throw Error('AIHOT_ITEM_TIME_INVALID')
+ const checkedMs=Date.parse(checkedAt)
+ const future=Number.isFinite(checkedMs)&&Date.parse(rawPublishedAt)>checkedMs
+ const safeDiscovered=discoveredAt&&(!Number.isFinite(checkedMs)||Date.parse(discoveredAt)<=checkedMs)?discoveredAt:null
+ const publishedAt=future?(safeDiscovered||checkedAt):rawPublishedAt
+ const datePrecision=future?(safeDiscovered?'discovered':'collected'):(sourcePublishedAt?'source':discoveredAt?'discovered':'report')
+ return {id:clean(item.id)||item.links.aihot.split('/').pop(),title:clean(item.title),originalTitle:clean(item.originalTitle),summary:clean(item.summary),reason:clean(item.reason),url:canonicalUrl(item.links.aihot),originalUrl:canonicalUrl(item.links.original),...(!canonicalUrl(item.links.original)?{externalOriginalUrl:item.links.original}:{}),publishedAt,sourcePublishedAt,discoveredAt,datePrecision,sourceId:source.id,originalSourceName:source.name,family:source.family,kind:source.kind,provider:'aihot',category:item.category||null,sectionLabel:sectionLabel||'',selected:item.selected===true,contentMode:'licensed-summary',contentType:'news',translationStatus:'original',evidenceRole:'discovery',rights:aihotRights(item.links.aihot,checkedAt)}
 }
 export function aihotEvent(article,extra={}){
  return {id:article.url,title:article.title,topic:aihotTopic(article.category),publishedAt:article.publishedAt,urls:[article.url,article.originalUrl],articles:[article],familyCount:0,mergeReasons:[],selectionReasons:article.reason?[article.reason]:[],provider:'aihot',sourceStates:[{id:article.sourceId,name:article.originalSourceName,status:'ok',lastSuccessAt:article.rights.checkedAt}],...extra}

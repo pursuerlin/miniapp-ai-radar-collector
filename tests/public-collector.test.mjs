@@ -10,6 +10,7 @@ import {hasMatchingAaArchive} from '../scripts/aa-source-proof.mjs'
 import {collectionHealthReport,isPublicSnapshotHealthy} from '../scripts/check-collection-health.mjs'
 import {chooseScope} from '../scripts/choose-collection-scope.mjs'
 import {nextRetryTime} from '../scripts/collection-state.mjs'
+import {aihotArticle} from '../src/domain/aihot.mjs'
 const expected=JSON.parse(await readFile('tests/fixtures/publication-payloads.json','utf8'))
 test('bootstrap accepts only validated published state and excludes independently managed operations',async()=>{
  const root=await mkdtemp(resolve(tmpdir(),'public-collector-'))
@@ -139,4 +140,16 @@ test('practice delivery tracks listing schedules independently of the envelope t
  assert.equal(practiceResourcesDue(data,{now}),true)
  data.sources[0].code='RATE_LIMIT'
  assert.equal(practiceResourcesDue(data,{now}),false)
+})
+
+test('future upstream publishedAt is clamped to discoveredAt or checkedAt without breaking validation',()=>{
+ const now='2026-12-09T19:03:26.000Z'
+ const base={id:'mit-1',title:'MIT study',summary:'summary',category:'paper',source:{name:'MIT News（RSS）'},links:{aihot:'https://aihot.news/items/mit-1',original:'https://news.mit.edu/mit-1'}}
+ const clampedToDiscovered=aihotArticle({...base,publishedAt:'2026-12-09T19:20:00.000Z',discoveredAt:'2026-12-08T19:40:16.479Z'},now)
+ assert.equal(clampedToDiscovered.sourcePublishedAt,'2026-12-09T19:20:00.000Z')
+ assert.equal(clampedToDiscovered.publishedAt,'2026-12-08T19:40:16.479Z')
+ assert.equal(clampedToDiscovered.datePrecision,'discovered')
+ const clampedToChecked=aihotArticle({...base,publishedAt:'2026-12-09T19:20:00.000Z',discoveredAt:'2026-12-09T19:15:00.000Z'},now)
+ assert.equal(clampedToChecked.publishedAt,now)
+ assert.equal(clampedToChecked.datePrecision,'collected')
 })
