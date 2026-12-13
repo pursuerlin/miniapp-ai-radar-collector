@@ -63,22 +63,25 @@ export function normalizeOfficialDocument(raw,source,id){
    }
   }else if(source==='volcengine'){
    const text=raw.replaceAll('\\-','-'),image=model.includes('seedream')
-   const block=section(image?'# 图片生成模型':'# 视频生成模型',image?'# 3D 生成模型':'## 价格示例',text)
-   const tabularVideo=!image&&block.includes('|模型 |输出视频分辨率 |在线推理单价（元/M token） ||')
-   match(image?/输入图单价（元\/张）/:tabularVideo?/在线推理单价（元\/M token）/:/在线推理<br><br>元\/M token/,block)
-   const lines=block.split('\n').filter(l=>l.startsWith('|'+model+' ')||l.startsWith('|'+model+'<'))
+   const imageEnd=text.includes('# 音频生成模型')?'# 音频生成模型':'# 3D 生成模型'
+   const block=section(image?'# 图片生成模型':'# 视频生成模型',image?imageEnd:'## 价格示例',text)
+   const tabularVideo=!image&&(block.includes('|模型 |输出视频分辨率 |在线推理单价（元/M token） ||')||block.includes('在线推理单价')&&block.includes('输入不含视频'))
+   match(image?/输入图单价(?:（|<br><br>)元\/张/:tabularVideo?/在线推理单价[\s\S]{0,80}元\/M token/:/在线推理<br><br>元\/M token/,block)
+   const modelKey=model.replaceAll('.','-')
+   const lines=block.split('\n').filter(l=>{if(!l.startsWith('|'))return false;const cell=(l.split('|')[1]||'').split('<')[0].trim().toLowerCase().replaceAll('.','-');return cell===modelKey})
    if(!tabularVideo&&lines.length!==1)fail('METADATA_IDENTITY_INVALID')
    const line=lines[0]||'',cells=line.split('|').map(v=>v.trim()),money=v=>match(/^\d+(?:\.\d+)?$/,v)[0]
    put('billingBasis','火山方舟官方目录 · 人民币 · 在线推理',block.slice(0,150))
    if(!image){
     let parts,evidence=line
     if(tabularVideo){
-     const start=block.indexOf('**Seedance 2.x**')
+     const start=[block.indexOf('**Doubao-Seedance-2.x**'),block.indexOf('**Seedance 2.x**')].find(i=>i>=0)??-1
      if(start<0)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-     const table=match(/^\*\*Seedance 2\.x\*\*\s*\n((?:\|[^\n]+\n?)+)/,block.slice(start))[1]
-     match(/\|\|\|输入不含视频 \|输入包含视频 \|/,table)
-     const rows=table.split('\n').filter(l=>l.startsWith('|')).map(l=>({line:l,cells:l.split('|').slice(1,-1).map(v=>v.trim())}))
-     const label='Seedance '+model.replace('doubao-seedance-',''),starts=rows.map((r,i)=>r.cells[0]===label?i:-1).filter(i=>i>=0)
+     const table=match(/^\*\*(?:Doubao-)?Seedance[ -]2\.x\*\*\s*\n(?:\n*### 计费单价\s*\n+)?((?:\|[^\n]+\n?)+)/,block.slice(start))[1]
+     match(/(?:\|\|\|输入不含视频 \|输入包含视频 \||输入不含视频[\s\S]*?输入包含视频)/,table)
+     const rows=table.split('\n').filter(l=>l.startsWith('|')).map(l=>({line:l,cells:l.split('|').slice(1,-1).map(v=>v.replace(/<\/?br\s*\/?>/gi,' ').trim())}))
+     const shortLabel='Seedance '+model.replace('doubao-seedance-',''),fullLabel='Doubao-Seedance-'+model.replace('doubao-seedance-','')
+     const starts=rows.map((r,i)=>[shortLabel,fullLabel].includes(r.cells[0])?i:-1).filter(i=>i>=0)
      if(starts.length!==1)fail('METADATA_IDENTITY_INVALID')
      const selected=[rows[starts[0]]]
      for(let i=starts[0]+1;i<rows.length&&!rows[i].cells[0];i++)selected.push(rows[i])
@@ -263,32 +266,35 @@ export function normalizeOfficialDocument(raw,source,id){
    sourceNote=(image?'图生视频模式':'文生视频模式')+'；参考素材生视频与编辑模式有另外的限制，不在此处混用。'
   }
  }else if(source==='volcengine'){
+  const doc=raw.replaceAll('\\-','-')
   if(id.includes('seedance')){
-   const modelIds=match(/^\|Model ID[^\n]+/m)[0].split('|').map(x=>x.trim().replaceAll('\\-','-')),column=modelIds.indexOf(id)
+   const modelIds=match(/^\|Model ID[^\n]+/m,doc)[0].split('|').map(x=>x.trim()),column=modelIds.indexOf(id)
    if(column<3)fail('METADATA_IDENTITY_INVALID')
-   function cell(name){const line=raw.split('\n').find(l=>l.startsWith('|')&&l.includes(name));if(!line)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const value=line.split('|')[column]?.trim();if(!value)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');return value}
+   function cell(name){const line=doc.split('\n').find(l=>l.startsWith('|')&&l.includes(name));if(!line)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const value=line.split('|')[column]?.trim();if(!value)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');return value}
    const resolution=cell('输出分辨率'),dimensions=[...resolution.matchAll(/\b(480p|720p|1080p|4K)\b/g)].map(m=>m[1]);put('dimensions',dimensions,resolution)
    const ratio=cell('输出宽高比');put('aspectRatio',[...ratio.matchAll(/\b\d+:\d+\b/g)].map(m=>m[0]),ratio)
    const duration=cell('输出时长'),range=match(/(\d+)~(\d+) 秒/,duration);put('duration',`${range[1]} – ${range[2]} 秒`,duration)
-   const audio=cell('生成有声视频');if(!['✓','●'].includes(audio))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('nativeAudio',true,'生成有声视频：'+audio+'；Model ID：'+id)
-   const input=cell(id.includes('2-5')?'首帧生视频':'图生视频-首帧');if(!['✓','●'].includes(input))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('imageInput',true,'首帧生视频：'+input+'；Model ID：'+id)
+   const audio=cell('生成有声视频');if(!['✓','●','◉'].includes(audio))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('nativeAudio',true,'生成有声视频：'+audio+'；Model ID：'+id)
+   const input=cell(id.includes('2-5')?'首帧生视频':'图生视频-首帧');if(!['✓','●','◉'].includes(input))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('imageInput',true,'首帧生视频：'+input+'；Model ID：'+id)
    const format=cell('输出视频格式');put('outputFormat',format.split(',').map(x=>x.trim()),format)
    if(id.includes('2-5')){
     const refs=cell('参考素材数量上限'),count=match(/（(\d+)张图/,refs);put('referenceImages',`全模态参考最多 ${count[1]} 张；首帧 1 张、首尾帧 2 张`,refs)
-    put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance 2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/)[0])
-   }else put('constraints','4K 使用 H.265/HEVC 10bit 编码，部分播放器或浏览器可能无法直接播放。',match(/4K 视频采用 H\.265\/HEVC 编码格式输出，部分播放器或浏览器可能无法直接播放/)[0])
+    put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance[ -]2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/,doc)[0])
+   }else put('constraints','4K 使用 H.265/HEVC 10bit 编码，部分播放器或浏览器可能无法直接播放。',match(/4K 视频采用 H\.265\/HEVC 编码格式输出，部分播放器或浏览器可能无法直接播放/,doc)[0])
    sourceNote='所列为火山方舟对应系列与日期版本的接口规格；AA 未披露是否采用同一服务端修订，不能将官方可选配置当作榜单评测配置。'
   }else{
   const version=id.includes('5-5')?'5.5':'5.0 pro'
-  const title=version==='5.5'?version:'5.0 pro / Seedream 5.0 flash'
-  const start=`**Seedream ${title}（图片生成场景）**`,s=section(start,`**Seedream ${title}（图层拆分场景）**`)
+  const is55=version==='5.5'
+  const startRe=is55?/\*\*Seedream[ -]5\.5（图片生成场景）\*\*/:/\*\*Seedream[ -]5\.0[ -]pro \/ Seedream[ -]5\.0[ -]flash（图片生成场景）\*\*/
+  const endRe=is55?/\*\*Seedream[ -]5\.5（图层拆分场景）\*\*/:/\*\*Seedream[ -]5\.0[ -]pro \/ Seedream[ -]5\.0[ -]flash（图层拆分场景）\*\*/
+  const s=section(match(startRe,doc)[0],match(endRe,doc)[0],doc)
   const m=match(/可选值：([^\n]+)/,s);put('dimensions',literals(m[1]),m[0])
   const ratio=match(/(?:\*\*宽高比取值范围\*\*|宽高比取值范围)：\[([^\]]+)\]/,s);put('aspectRatio',ratio[1]+'（自定义尺寸）',ratio[0])
   const pixels=match(/(?:\*\*总像素取值范围\*\*|总像素取值范围)：([^\n]+)/,s);put('constraints',clean(pixels[1]).replaceAll('`','')+'；总像素与宽高比须同时满足。',pixels[0])
-  const refs=match(/Seedream 5\.5 \/ 5\.0 pro \/ 5\.0 flash 最多支持传入 (\d+) 张参考图/);put('referenceImages',refs[1]+' 张（图片生成）；图层拆分仅单图',refs[0]);put('imageInput',true,refs[0])
-  const intro=match(version==='5.5'
-   ? /^\* \*\*Seedream 5\.5[^\n]*\n([\s\S]*?)(?=^\* \*\*Seedream )/m
-   : /^\* \*\*Seedream 5\.0 pro[^\n]*\n([\s\S]*?)(?=^\* \*\*Seedream )/m)[1]
+  const refs=match(/Seedream[ -]5\.5 \/ 5\.0[ -]pro \/ 5\.0[ -]flash 最多支持传入 (\d+) 张参考图/,doc);put('referenceImages',refs[1]+' 张（图片生成）；图层拆分仅单图',refs[0]);put('imageInput',true,refs[0])
+  const intro=match(is55
+   ? /^\* \*\*Seedream[ -]5\.5[^\n]*\n([\s\S]*?)(?=^\* \*\*Seedream[ -])/m
+   : /^\* \*\*Seedream[ -]5\.0[ -]pro[^\n]*\n([\s\S]*?)(?=^\* \*\*Seedream[ -])/m,doc)[1]
   put('imageCount','生成单图：1 张；图层拆分为独立模式，数量限制见原文。',match(/生成单图[\s\S]*?暂不支持组图生成/,intro)[0])
   sourceNote='生成图片与图层拆分分别限制；不把拆分图层数当作批量生成张数。'
   if(version==='5.5')sourceNote+='参数来自官方 Seedream 5.5 系列的生成章节，日期版本的独有参数以对应端点说明为准。'

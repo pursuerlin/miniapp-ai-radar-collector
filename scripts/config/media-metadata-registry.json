@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 18,
+  "revision": 19,
   "models": [
     {
       "id": "qwen-image",
@@ -1112,30 +1112,6 @@
       ]
     },
     {
-      "id": "official-google-gemini-omni-1-1-flash",
-      "reviewedAt": "2026-11-18T06:46:34.565Z",
-      "targets": [
-        {
-          "id": "91ad83d7-be21-4595-952a-2eefee3360e5",
-          "name": "Gemini Omni Flash 1.1",
-          "provider": "Google",
-          "boards": [
-            "text-to-video",
-            "image-to-video",
-            "text-to-video-audio",
-            "image-to-video-audio"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "google",
-          "id": "gemini-omni-1.1-flash",
-          "scope": "endpoint"
-        }
-      ]
-    },
-    {
       "id": "official-volcengine-doubao-seedance-2-5-260628",
       "reviewedAt": "2026-11-18T06:46:34.565Z",
       "targets": [
@@ -1532,30 +1508,6 @@
         {
           "source": "google",
           "id": "gemini-omni-1.2-flash-pricing",
-          "scope": "endpoint"
-        }
-      ]
-    },
-    {
-      "id": "pricing-gemini-omni-1.1-flash",
-      "reviewedAt": "2026-11-18T07:08:00.632Z",
-      "targets": [
-        {
-          "id": "91ad83d7-be21-4595-952a-2eefee3360e5",
-          "name": "Gemini Omni Flash 1.1",
-          "provider": "Google",
-          "boards": [
-            "text-to-video",
-            "image-to-video",
-            "text-to-video-audio",
-            "image-to-video-audio"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "google",
-          "id": "gemini-omni-1.1-flash-pricing",
           "scope": "endpoint"
         }
       ]

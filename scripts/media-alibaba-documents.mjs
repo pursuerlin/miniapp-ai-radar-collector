@@ -3,14 +3,16 @@ export function alibabaDocument(raw,id,{put,match,section}){
  const model=id.replace(/-pricing$/,'');let sourceNote
  if(id.endsWith('-pricing')){
   if(!raw.startsWith('# '+model+'\n'))throw Object.assign(Error('METADATA_IDENTITY_INVALID'),{code:'METADATA_IDENTITY_INVALID'})
-  const priceBlock=raw.slice(raw.indexOf('## Pricing')),s=section('<Tab title="China (Beijing)">','</Tab>',priceBlock)
+  const priceHeading=raw.search(/^## (?:Pricing|Model Price)\b/m)
+  if(priceHeading<0)throw Object.assign(Error('METADATA_DOCUMENT_SCHEMA_CHANGED'),{code:'METADATA_DOCUMENT_SCHEMA_CHANGED'})
+  const priceBlock=raw.slice(priceHeading),s=section('<Tab title="China (Beijing)">','</Tab>',priceBlock)
   match(/(?:Price|Input and output price) \(USD\)/,s)
   const combinedVideo=model==='wan3.0-video'&&s.includes('Input and output price (USD)')
-  if(combinedVideo)match(/Billable duration = input video duration \+ output video duration\./,priceBlock)
-  const rows=[...s.matchAll(/<tr><td><p>([^<]+)<\/p><\/td><td><p>(\d+(?:\.\d+)?)<\/p><\/td><td><p>(Per image|Per second)<\/p><\/td><\/tr>/g)]
+  if(combinedVideo)match(/Billable duration = input video duration \+ output video duration\./i,priceBlock)
+  const rows=[...s.matchAll(/<tr><td><p>([^<]+)<\/p><\/td><td><p>(\d+(?:\.\d+)?)<\/p><\/td><td><p>(Per image|Per second)<\/p><\/td><\/tr>/gi)]
   const images=model.startsWith('qwen'),outputs=rows.filter(m=>images?/Image\s*(?:Generation|Output)/i.test(m[1]):/Video\s*Generation/i.test(m[1])),inputs=rows.filter(m=>/Image\s*Input/i.test(m[1]))
   if(outputs.length!==(images?2:model.startsWith('happyhorse-1.0')?2:3)||images&&inputs.length!==2||new Set(outputs.map(m=>m[1])).size!==outputs.length)throw Object.assign(Error('METADATA_DOCUMENT_SCHEMA_CHANGED'),{code:'METADATA_DOCUMENT_SCHEMA_CHANGED'})
-  const render=m=>{const tier=match(/(\d+K|\d+P)/i,m[1])[1];if(m[3]!== (images?'Per image':'Per second'))throw Object.assign(Error('METADATA_DOCUMENT_SCHEMA_CHANGED'),{code:'METADATA_DOCUMENT_SCHEMA_CHANGED'});return `${tier}：US$${m[2]} / ${images?'张':'秒'}`}
+  const render=m=>{const tier=match(/(\d+K|\d+P)/i,m[1])[1];if(m[3].toLowerCase()!==(images?'per image':'per second'))throw Object.assign(Error('METADATA_DOCUMENT_SCHEMA_CHANGED'),{code:'METADATA_DOCUMENT_SCHEMA_CHANGED'});return `${tier}：US$${m[2]} / ${images?'张':'秒'}`}
   put('billingBasis','百炼北京地域 · 美元 · 官方原价',s.slice(0,250));put('referencePrice',outputs.map(render).join('；'),outputs.map(m=>m[0]).join(' '))
   if(inputs.length)put('imageInputPrice',inputs.map(render).join('；'),inputs.map(m=>m[0]).join(' '))
   sourceNote='仅适用于阿里云百炼北京地域的所列版本与规格，不含限时优惠；其他地域和渠道价格不同，不能当作 AA 评测费用。'+(images?'图片输入另计，不能把输出单价当作总费用。':'按视频时长计费，其他输入或功能费用以实际账单和原文为准。')
@@ -36,9 +38,9 @@ export function alibabaDocument(raw,id,{put,match,section}){
   const image=model.endsWith('-i2v'),version=model.includes('1.1')?'1.1':'1.0'
   match(new RegExp('happyhorse-'+version.replace('.','\\.')+'-'+(image?'i2v':'t2v')))
   const res=section('<strong>resolution</strong>',image?'<strong>duration</strong>':'<strong>ratio</strong>');put('dimensions',literals(res).filter(v=>/^\d+P$/.test(v)),res)
-  if(image){put('imageInput',true,match(/Exactly one first-frame image is required/)[0]);put('referenceImages','1 张首帧',match(/first.frame/i)[0]);put('aspectRatio','跟随输入图片',match(/preserving the input image's aspect ratio/)[0]);const duration=match(/integer in the range \\\[(\d+), (\d+)\]/);put('duration',`${duration[1]} – ${duration[2]} 秒`,duration[0])}
-  else{const ratio=section('<strong>ratio</strong>','<strong>duration</strong>');put('aspectRatio',literals(ratio).filter(v=>/^(?:adaptive|\d+:\d+)$/.test(v)),ratio);if(version==='1.0'){const duration=match(/happyhorse-1\.0-t2v: (\d+)–(\d+)/);put('duration',`${duration[1]} – ${duration[2]} 秒`,duration[0])}}
-  put('seedControl',true,match(/fixed seed improves reproducibility/)[0]);sourceNote='仅适用于百炼所列版本的'+(image?'首帧图生视频':'文生视频')+'接口；不套用参考生视频或编辑模式。'+(!image&&version==='1.1'?'该页时长仅明确列出 1.0，因此 1.1 时长仍待核实。':'')
+  if(image){put('imageInput',true,match(/(?:Exactly one first-frame image is required|Asset limit: exactly one first-frame image\.)/)[0]);put('referenceImages','1 张首帧',match(/first.frame/i)[0]);put('aspectRatio','跟随输入图片',match(/(?:preserving the input image's aspect ratio|aspect ratio of the output video is approximately consistent with that of the input first frame)/)[0]);const duration=match(/integer in the range \\\[(\d+), (\d+)\]/);put('duration',`${duration[1]} – ${duration[2]} 秒`,duration[0])}
+  else{const ratio=section('<strong>ratio</strong>','<strong>duration</strong>');put('aspectRatio',literals(ratio).filter(v=>/^(?:adaptive|\d+:\d+)$/.test(v)),ratio);const legacy=raw.match(/happyhorse-1\.0-t2v: (\d+)–(\d+)/),shared=raw.match(/An integer in the range \\\[(\d+), (\d+)\]/);const duration=version==='1.0'?(legacy||shared||match(/happyhorse-1\.0-t2v: (\d+)–(\d+)/)):shared;if(duration)put('duration',`${duration[1]} – ${duration[2]} 秒`,duration[0])}
+  put('seedControl',true,match(/(?:fixed seed improves reproducibility|use a fixed seed value|keep the seed value fixed)/)[0]);sourceNote='仅适用于百炼所列版本的'+(image?'首帧图生视频':'文生视频')+'接口；不套用参考生视频或编辑模式。'+(!image&&version==='1.1'&&!raw.includes('An integer in the range \\[')?'该页时长仅明确列出 1.0，因此 1.1 时长仍待核实。':'')
  }
  return sourceNote
 }
