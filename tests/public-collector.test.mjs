@@ -62,6 +62,12 @@ test('verified automatic runs warn on recoverable source failures and fail on su
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'failed')
  health.sourceHealth.media.qualityFailures=4
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'degraded')
+ health.sourceHealth.media.quality.errorCode='METADATA_TARGET_UNVERIFIED'
+ health.sourceHealth.media.qualityFailures=3
+ assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'failed')
+ health.sourceHealth.media.qualityFailures=4
+ assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'degraded')
+ health.sourceHealth.media.quality.errorCode='METADATA_DOCUMENT_SCHEMA_CHANGED'
  health.sourceHealth.media.quality.staleBoards=1
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'failed')
  health.sourceHealth.media.qualityFailures=0

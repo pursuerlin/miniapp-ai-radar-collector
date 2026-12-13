@@ -38,7 +38,7 @@ export function collectionHealthReport(health, {automatic = false, now = Date.no
   // The other known source degradations still escalate once at the threshold.
   const limitedDegradation =
    (usableResearch && code === 'EVIDENCE_VERSION_MISMATCH') ||
-   (id === 'media' && /^METADATA_(DOCUMENT_SCHEMA_CHANGED|IDENTITY_INVALID)$/.test(code) &&
+   (id === 'media' && /^METADATA_(DOCUMENT_SCHEMA_CHANGED|IDENTITY_INVALID|TARGET_UNVERIFIED)$/.test(code) &&
     task.status === 'ok' && quality?.boards > 0 && quality.staleBoards === 0 && quality.publicBenchmarkErrors === 0)
   const repeated = limitedDegradation ? count === REPEATED_FAILURES : count >= REPEATED_FAILURES
   return {

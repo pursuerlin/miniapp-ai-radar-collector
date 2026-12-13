@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 17,
+  "revision": 18,
   "models": [
     {
       "id": "qwen-image",
@@ -27,34 +27,6 @@
           "id": "fal-ai/qwen-image",
           "scope": "endpoint",
           "expectedName": "Qwen Image"
-        }
-      ]
-    },
-    {
-      "id": "qwen-image-edit",
-      "reviewedAt": "2026-11-18T08:15:07.398Z",
-      "targets": [
-        {
-          "id": "5d5701fe-a1d0-4eab-96b6-8f55b0610e1c",
-          "name": "Qwen Image Edit",
-          "boards": [
-            "image-editing"
-          ],
-          "provider": "Alibaba"
-        }
-      ],
-      "sources": [
-        {
-          "source": "huggingface",
-          "id": "Qwen/Qwen-Image-Edit",
-          "scope": "model",
-          "revision": "ac7f9318f633fc4b5778c59367c8128225f1e3de"
-        },
-        {
-          "source": "fal",
-          "id": "fal-ai/qwen-image-edit",
-          "scope": "endpoint",
-          "expectedName": "Qwen Image Edit"
         }
       ]
     },
@@ -139,50 +111,6 @@
           "id": "fal-ai/flux/schnell",
           "scope": "endpoint",
           "expectedName": "FLUX.1 [schnell]"
-        }
-      ]
-    },
-    {
-      "id": "flux-kontext-dev",
-      "reviewedAt": "2026-11-18T08:15:07.398Z",
-      "targets": [
-        {
-          "id": "b4a07a40-c0c2-475a-8326-469bdd6dff47",
-          "name": "FLUX.1 Kontext [dev]",
-          "boards": [
-            "image-editing"
-          ],
-          "provider": "Black Forest Labs"
-        }
-      ],
-      "sources": [
-        {
-          "source": "huggingface",
-          "id": "black-forest-labs/FLUX.1-Kontext-dev",
-          "scope": "model",
-          "revision": "24e9dedc4ef646698dc8eb4e18ae2cec3c9fea0d"
-        }
-      ]
-    },
-    {
-      "id": "hunyuan-image-3",
-      "reviewedAt": "2026-11-17T14:20:00.000Z",
-      "targets": [
-        {
-          "id": "1522bb2b-0ec1-4cbe-aa0f-3dd04b784035",
-          "name": "HunyuanImage 3.0",
-          "boards": [
-            "text-to-image"
-          ],
-          "provider": "Tencent"
-        }
-      ],
-      "sources": [
-        {
-          "source": "huggingface",
-          "id": "tencent/HunyuanImage-3.0",
-          "scope": "model",
-          "revision": "36f21fe74b65614451cc50ffd8a35a5f662dac70"
         }
       ]
     },
@@ -478,96 +406,6 @@
           "id": "flux-2-klein-4b",
           "scope": "endpoint",
           "expectedName": "Generate or edit an image with FLUX.2 [klein] 4B"
-        }
-      ]
-    },
-    {
-      "id": "bfl-flux-pro-1.1",
-      "reviewedAt": "2026-11-18T04:21:04.002Z",
-      "targets": [
-        {
-          "id": "f1182fcf-b690-413a-9a9b-38cec96e9e09",
-          "name": "FLUX1.1 [pro]",
-          "provider": "Black Forest Labs",
-          "boards": [
-            "text-to-image"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "bfl",
-          "id": "flux-pro-1.1",
-          "scope": "endpoint",
-          "expectedName": "Generate an image with FLUX1.1 [pro]"
-        }
-      ]
-    },
-    {
-      "id": "bfl-flux-pro-1.1-ultra",
-      "reviewedAt": "2026-11-18T04:21:04.002Z",
-      "targets": [
-        {
-          "id": "aa524f71-2f87-4395-b1c1-83dfa20bd87c",
-          "name": "FLUX1.1 [pro] Ultra",
-          "provider": "Black Forest Labs",
-          "boards": [
-            "text-to-image"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "bfl",
-          "id": "flux-pro-1.1-ultra",
-          "scope": "endpoint",
-          "expectedName": "Generate an image with FLUX1.1 [pro] ultra mode"
-        }
-      ]
-    },
-    {
-      "id": "bfl-flux-kontext-pro",
-      "reviewedAt": "2026-11-18T04:21:04.002Z",
-      "targets": [
-        {
-          "id": "3338f278-fb1f-4727-b9af-d51ae3ab7e36",
-          "name": "FLUX.1 Kontext [pro]",
-          "provider": "Black Forest Labs",
-          "boards": [
-            "text-to-image",
-            "image-editing"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "bfl",
-          "id": "flux-kontext-pro",
-          "scope": "endpoint",
-          "expectedName": "Edit or create an image with FLUX.1 Kontext [pro]"
-        }
-      ]
-    },
-    {
-      "id": "bfl-flux-kontext-max",
-      "reviewedAt": "2026-11-18T04:21:04.002Z",
-      "targets": [
-        {
-          "id": "b7c09073-9046-4043-884b-ac541fedbbac",
-          "name": "FLUX.1 Kontext [max]",
-          "provider": "Black Forest Labs",
-          "boards": [
-            "text-to-image",
-            "image-editing"
-          ]
-        }
-      ],
-      "sources": [
-        {
-          "source": "bfl",
-          "id": "flux-kontext-max",
-          "scope": "endpoint",
-          "expectedName": "Edit or create an image with FLUX.1 Kontext [max]"
         }
       ]
     },
