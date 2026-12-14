@@ -9,7 +9,7 @@ import {bootstrapPublicData} from '../scripts/bootstrap-public-data.mjs'
 import {hasMatchingAaArchive} from '../scripts/aa-source-proof.mjs'
 import {collectionHealthReport,isPublicSnapshotHealthy} from '../scripts/check-collection-health.mjs'
 import {chooseScope} from '../scripts/choose-collection-scope.mjs'
-import {nextRetryTime} from '../scripts/collection-state.mjs'
+import {nextRetryTime,buildSourceHealth} from '../scripts/collection-state.mjs'
 import {aihotArticle} from '../src/domain/aihot.mjs'
 const expected=JSON.parse(await readFile('tests/fixtures/publication-payloads.json','utf8'))
 test('bootstrap accepts only validated published state and excludes independently managed operations',async()=>{
@@ -58,19 +58,25 @@ test('verified automatic runs warn on recoverable source failures and fail on su
   ['media','METADATA_DOCUMENT_SCHEMA_CHANGED',false],['research','EVIDENCE_VERSION_MISMATCH',false],
  ])
  assert.equal(collectionHealthReport(health,{now}).status,'failed')
+ // Three degraded collections inside one refresh window are not a sustained degradation.
  health.sourceHealth.media.qualityFailures=3
+ assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'degraded')
+ health.sourceHealth.media.sustainedFailures=2
+ assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'degraded')
+ health.sourceHealth.media.sustainedFailures=3
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'failed')
- health.sourceHealth.media.qualityFailures=4
+ health.sourceHealth.media.sustainedFailures=4
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'degraded')
  health.sourceHealth.media.quality.errorCode='METADATA_TARGET_UNVERIFIED'
- health.sourceHealth.media.qualityFailures=3
+ health.sourceHealth.media.sustainedFailures=3
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'failed')
- health.sourceHealth.media.qualityFailures=4
+ health.sourceHealth.media.sustainedFailures=4
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'degraded')
  health.sourceHealth.media.quality.errorCode='METADATA_DOCUMENT_SCHEMA_CHANGED'
  health.sourceHealth.media.quality.staleBoards=1
  assert.equal(collectionHealthReport(health,{automatic:true,now}).status,'failed')
  health.sourceHealth.media.qualityFailures=0
+ health.sourceHealth.media.sustainedFailures=0
  health.sourceHealth.research={consecutiveFailures:4,quality:{records:100,details:98}}
  assert.equal(collectionHealthReport(health,{automatic:true,now}).issues.find(issue=>issue.id==='research').blocking,false)
  health.sourceHealth.research.quality.details=89
@@ -78,6 +84,49 @@ test('verified automatic runs warn on recoverable source failures and fail on su
  health.collection.tasks.intelligence={status:'stale'}
  health.sourceHealth.intelligence={lastSuccessAt:'2026-11-21T04:59:00Z',consecutiveFailures:1}
  assert.equal(collectionHealthReport(health,{automatic:true,now}).issues.find(issue=>issue.id==='intelligence').blocking,true)
+})
+
+test('transient upstream document differences do not escalate; sustained ones fail once',()=>{
+ const boards=[{id:'text-to-image',status:'ok',rows:[{id:'a'}]},{id:'image-editing',status:'ok',rows:[{id:'b'}]}]
+ const media=(code,stale=false)=>({boards:boards.map(b=>stale&&b.id==='image-editing'?{...b,status:'stale'}:b),metadata:{errors:code?[{key:'k',code,documentSource:'google'}]:[]}})
+ const step=(previous,at,payload,status='ok')=>{
+  const sourceHealth=buildSourceHealth({tasks:{media:{status,collectedAt:at,checkedAt:at,completedAt:at}},previousManifest:{sourceHealth:previous},payloads:{media:payload}})
+  const report=collectionHealthReport({collection:{tasks:{media:{status,collectedAt:at}}},sourceHealth},{automatic:true,now:Date.parse(at)})
+  return {state:sourceHealth.media,status:report.status,blocking:report.issues.some(issue=>issue.blocking)}
+ }
+ const minutes=n=>new Date(Date.parse('2026-12-14T04:03:27Z')+n*60000).toISOString()
+ // The real 2026-12-14 episode: three degraded collections in 95 minutes, then upstream recovered.
+ let state={}
+ for(const [offset,code,status] of [[0,'METADATA_DOCUMENT_SCHEMA_CHANGED'],[30,'METADATA_DOCUMENT_SCHEMA_CHANGED','skipped'],[44,'METADATA_DOCUMENT_SCHEMA_CHANGED'],[95,'METADATA_DOCUMENT_SCHEMA_CHANGED'],[164,null]]){
+  const result=step(state,minutes(offset),media(code),status)
+  assert.equal(result.status,status==='skipped'?'healthy':code?'degraded':'healthy',`at +${offset}m`)
+  assert.equal(result.blocking,false,`at +${offset}m`)
+  // A run that does not collect media neither counts nor clears a strike.
+  if(status==='skipped')assert.equal(result.state.sustainedFailures,1)
+  state={media:result.state}
+ }
+ assert.deepEqual([state.media.qualityFailures,state.media.sustainedFailures],[0,0])
+ // A real upstream change: only strikes a full refresh window apart count, and it fails exactly once.
+ state={};const outcomes=[]
+ for(const offset of [0,10,40,100,280,640,1000,1360]){
+  const result=step(state,minutes(offset),media('METADATA_DOCUMENT_SCHEMA_CHANGED'))
+  outcomes.push([result.state.qualityFailures,result.state.sustainedFailures,result.blocking])
+  state={media:result.state}
+ }
+ assert.deepEqual(outcomes,[[1,1,false],[2,1,false],[3,1,false],[4,1,false],[5,1,false],[6,2,false],[7,3,true],[8,4,false]])
+ // The window boundary is exact: a strike one minute early does not count.
+ const early=step({media:step({},minutes(0),media('METADATA_DOCUMENT_SCHEMA_CHANGED')).state},minutes(359),media('METADATA_DOCUMENT_SCHEMA_CHANGED'))
+ const onTime=step({media:early.state},minutes(360),media('METADATA_DOCUMENT_SCHEMA_CHANGED'))
+ assert.deepEqual([early.state.sustainedFailures,onTime.state.sustainedFailures],[1,2])
+ // Real data problems keep escalating on the third consecutive collection.
+ for(const [code,stale] of [['METADATA_DOCUMENT_SCHEMA_CHANGED',true],['METADATA_REQUEST_FAILED',false]]){
+  state={}
+  for(const offset of [0,10,40,100]){
+   const result=step(state,minutes(offset),media(code,stale))
+   assert.equal(result.blocking,offset>=40,`${code} at +${offset}m`)
+   state={media:result.state}
+  }
+ }
 })
 
 test('the public health summary keeps inherited partial sources visible',()=>{

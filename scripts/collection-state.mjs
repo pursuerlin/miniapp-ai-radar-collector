@@ -4,6 +4,16 @@ import {metadataRecords} from '../src/domain/media-metadata.mjs'
 export const SOURCE_LABELS={catalog:'模型目录与用量',intelligence:'AI 资讯',aa:'Artificial Analysis',livebench:'LiveBench',media:'生图与视频质量榜',research:'AIHOT 模型评测'}
 export const SOURCE_MAX_AGE_HOURS={catalog:10,intelligence:2,aa:14,livebench:14,media:6,research:4}
 const iso=value=>Number.isFinite(Date.parse(value))?new Date(value).toISOString():null
+// A bounded upstream difference that clears on its own must not accumulate into an
+// escalation: for media only one degraded collection counts per refresh window, so
+// three counted strikes mean the degradation outlived two full windows.
+const SUSTAINED_WINDOW_MS=SOURCE_MAX_AGE_HOURS.media*3600000
+function sustainedQualityFailures(previous,at){
+ const time=Date.parse(at),last=Date.parse(previous?.sustainedAt)
+ if(!Number.isFinite(time))return {sustainedFailures:previous?.sustainedFailures||0,sustainedAt:previous?.sustainedAt||null}
+ if(!Number.isFinite(last)||time-last>=SUSTAINED_WINDOW_MS)return {sustainedFailures:(previous?.sustainedFailures||0)+1,sustainedAt:new Date(time).toISOString()}
+ return {sustainedFailures:previous?.sustainedFailures||0,sustainedAt:previous.sustainedAt}
+}
 const structural=code=>/STRUCTURE_CHANGED|IDENTITY_(MISMATCH|INVALID)|ENDPOINT_MISMATCH|SCHEMA_INVALID|OUTPUT_INVALID|VERSION_UNVERIFIED|DETAILS_UNVERIFIED|REGISTRY|LICENSE|HTTP_40[134]/.test(code||'')
 export function nextRetryTime({checkedAt,consecutiveFailures=1,errorCode,retryAfterAt}={}){
  const time=Date.parse(checkedAt);if(!Number.isFinite(time))return null
@@ -41,10 +51,12 @@ export function buildSourceHealth({tasks={},previousManifest,payloads={}}){
   if(task?.status==='skipped'||!task)return [id,old||{label:SOURCE_LABELS[id],status:'unknown',lastSuccessAt:iso(payload?.collectedAt),consecutiveFailures:0,nextRetryAt:null}]
   const success=task.status==='ok',failures=success?0:(old?.consecutiveFailures||0)+1
   const quality=sourceQuality(id,payload,old),needsRecovery=quality.regressed||id==='media'&&quality.partial,qualityFailures=success&&needsRecovery?(old?.qualityFailures||0)+1:0
+  const sustained=id==='media'?(success&&needsRecovery?sustainedQualityFailures(old,task.completedAt||task.checkedAt):{sustainedFailures:0,sustainedAt:null}):null
   return [id,{label:SOURCE_LABELS[id],status:success?'ok':'stale',collectedAt:task.collectedAt,lastAttemptAt:task.checkedAt,completedAt:task.completedAt||task.checkedAt,
    lastSuccessAt:success?task.collectedAt:old?.lastSuccessAt||task.collectedAt,consecutiveFailures:failures,
    nextRetryAt:success&&!needsRecovery?null:nextRetryTime({...task,errorCode:task.errorCode||quality.errorCode,retryAfterAt:task.retryAfterAt||quality.retryAfterAt,checkedAt:task.completedAt||task.checkedAt,consecutiveFailures:failures||qualityFailures}),qualityFailures,
    ...(success?{}:{errorCode:task.errorCode,lastError:task.lastError}),collectorAttempts:task.attempts||1,
+   ...(sustained||{}),
    quality,lastHealthyQuality:success&&!needsRecovery?quality:old?.lastHealthyQuality||old?.quality||quality,...(success&&id==='aa'&&payload?.provenance?.requests?{httpRequests:payload.provenance.requests}:{})}]
  }))
 }

@@ -36,11 +36,12 @@ export function collectionHealthReport(health, {automatic = false, now = Date.no
   const retainedResearch = usableResearch && code === 'EVIDENCE_HTTP_567' &&
    health.datasets?.some(dataset => dataset.id === 'research' && dataset.freshness === 'fresh')
   // The other known source degradations still escalate once at the threshold.
-  const limitedDegradation =
-   (usableResearch && code === 'EVIDENCE_VERSION_MISMATCH') ||
-   (id === 'media' && /^METADATA_(DOCUMENT_SCHEMA_CHANGED|IDENTITY_INVALID|TARGET_UNVERIFIED)$/.test(code) &&
-    task.status === 'ok' && quality?.boards > 0 && quality.staleBoards === 0 && quality.publicBenchmarkErrors === 0)
-  const repeated = limitedDegradation ? count === REPEATED_FAILURES : count >= REPEATED_FAILURES
+  // Boards intact and only official document or registry drift: a transient upstream
+  // difference must not accumulate, so it escalates only once it is sustained.
+  const boundedMedia = id === 'media' && /^METADATA_(DOCUMENT_SCHEMA_CHANGED|IDENTITY_INVALID|TARGET_UNVERIFIED)$/.test(code) &&
+   task.status === 'ok' && quality?.boards > 0 && quality.staleBoards === 0 && quality.publicBenchmarkErrors === 0
+  const limitedDegradation = (usableResearch && code === 'EVIDENCE_VERSION_MISMATCH') || boundedMedia
+  const repeated = boundedMedia ? source?.sustainedFailures === REPEATED_FAILURES : limitedDegradation ? count === REPEATED_FAILURES : count >= REPEATED_FAILURES
   return {
    id,
    label: SOURCE_LABELS[id] || id,
