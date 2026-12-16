@@ -5,6 +5,11 @@ import {officialSourceSpec} from '../src/domain/media-official-sources.mjs'
 const fail=code=>{throw Object.assign(Error(code),{code})}
 const clean=s=>s.replace(/\s+/g,' ').trim()
 const literals=s=>[...s.matchAll(/`([^`\n]+)`/g)].map(m=>m[1])
+// Google serves these pages as Markdoc or as plain Markdown whose tables are pipe or HTML tables (observed 2026-12-16).
+// Render the newer tables in the list form of the reviewed Markdoc tables so that one set of checks covers both.
+const listRows=rows=>rows.map(cells=>'* '+cells.join('\n* ')).join('\n\n  ---\n\n')+'\n'
+const htmlTableRows=html=>[...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(r=>[...r[1].matchAll(/<t[hd]>([\s\S]*?)<\/t[hd]>/g)].map(c=>c[1].trim()))
+const pipeTableRows=table=>table.split('\n').filter(l=>l.startsWith('|')&&!/^\|[\s:|-]+\|$/.test(l)).map(l=>l.split('|').slice(1,-1).map(c=>c.trim()))
 export function normalizeOfficialDocument(raw,source,id){
  const spec=officialSourceSpec(source,id)
  if(!spec||typeof raw!=='string'||!raw.trim()||/<html[\s>]/i.test(raw))fail('METADATA_DOCUMENT_INVALID')
@@ -41,9 +46,10 @@ export function normalizeOfficialDocument(raw,source,id){
    if(text.cells[4]!=='-')put('textOutputPrice',price(text.cells[4]),text.line)
    sourceNote='以上为官方标准 API 非缓存价格，不含 Batch、优惠或渠道报价；输入和输出分别计费。没有该次用量时，不能据此给出每张图片的总费用。'
   }else if(source==='google'){
-   const marker=`{% id="${model}" %}`,start=raw.indexOf(marker),next=raw.indexOf('\n## ',start)
-   if(start<0)fail('METADATA_IDENTITY_INVALID')
-   const modelBlock=raw.slice(start,next<0?raw.length:next),s=section('{% tab title="Standard" %}','{% /tab %}',modelBlock)
+   const marker=`{% id="${model}" %}`,anchors=[...raw.matchAll(new RegExp('^## [^\\n]*\\{#'+model.replaceAll('.','\\.')+'\\}[ \\t]*$','gm'))],start=anchors.length===1?anchors[0].index:raw.indexOf(marker),next=raw.indexOf('\n## ',start)
+   if(start<0||anchors.length>1)fail('METADATA_IDENTITY_INVALID')
+   const modelBlock=raw.slice(start,next<0?raw.length:next),standard=modelBlock.match(/\nStandard[ \t]*\n\s*<table>[\s\S]*?<\/table>/)
+   const s=standard?listRows(htmlTableRows(standard[0])):section('{% tab title="Standard" %}','{% /tab %}',modelBlock)
    match(/Paid Tier, per 1M tokens in USD/,s)
    const input=match(/\* Input price\s+\* Not available\s+\* \$(\d+(?:\.\d+)?) \(([^)]+)\)/,s)
    put('billingBasis','标准 API · 美元 · 输入另计',s.slice(0,150));put('inputPrice',`US$${input[1]} / 百万 token（${input[2].replaceAll('text','文字').replaceAll('image','图片').replaceAll('video','视频')}）`,input[0])
@@ -216,7 +222,9 @@ export function normalizeOfficialDocument(raw,source,id){
    sourceNote='此页未区分 1.1 的原生与升采样分辨率；不套用 1.2 的时长和参考图限制。模型文档标明 1.1 将于 2026-12-03 路由至 1.2，届时需重新核对。'
   }else if(['gemini-3.1-flash-image','gemini-3-pro-image','gemini-2.5-flash-image'].includes(id)){
    const title=id==='gemini-3.1-flash-image'?'3.1 Flash Image':id==='gemini-3-pro-image'?'3 Pro Image':'Gemini 2.5 Flash Image'
-   const s=section(`{% tab label="${title}" %}`,'{% /tab %}')
+   const tab=`{% tab label="${title}" %}`,pipe=raw.match(new RegExp('\\n'+title.replaceAll('.','\\.')+'[ \\t]*\\n\\s*(?:\\|[^\\n]*\\n)+'))
+   const s=raw.includes(tab)?section(tab,'{% /tab %}'):pipe?listRows(pipeTableRows(pipe[0])):fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+   match(/\* Aspect ratio\b/,s)
    const ratios=[...s.matchAll(/\* (?:\*\*)?(\d+:\d+)(?:\*\*)?(?: \{% align="left" %\})?\s*\n/g)].map(m=>m[1])
    put('aspectRatio',ratios,s.slice(0,1100))
    const sizes=id==='gemini-2.5-flash-image'?[...s.matchAll(/\* (\d+x\d+)\s*\n/g)].map(m=>m[1]):[...s.matchAll(/\* (\w+) resolution/g)].map(m=>m[1])
@@ -224,15 +232,15 @@ export function normalizeOfficialDocument(raw,source,id){
    if(id==='gemini-3-pro-image')put('referenceImages','最多 14 张；其中最多 5 张高保真',match(/`gemini-3-pro-image` supports 5 images with high fidelity, and up to\s+14 images in total/)[0])
    if(id==='gemini-2.5-flash-image')sourceNote='官方建议输入最多 3 张图以获得较好表现，未将该建议当作接口硬上限。'
   }else if(id.includes('omni')){
-   const resolution=section('### Output resolution','{% tabs %}')
-   const values=[...resolution.matchAll(/\| `([^`]+)` \| ([^\n]+)\|/g)].map(m=>m[1]+(/upscaled/.test(m[2])?'（升采样）':''))
+   const resolution=raw.includes('{% tabs %}')?section('### Output resolution','{% tabs %}'):match(/^### Output resolution[^\n]*\n([\s\S]*?)(?=^#{1,6} )/m)[1]
+   const values=[...resolution.matchAll(/^\| `([^`]+)` \| ([^\n]+)\|/gm)].map(m=>m[1]+(/upscaled/.test(m[2])?'（升采样）':''))
    put('dimensions',values,resolution)
    const duration=match(/Supported values: ['"]?(\d+)s['"]? to ['"]?(\d+)s/)
    put('duration',`${duration[1]} – ${duration[2]} 秒`,duration[0])
    put('aspectRatio',literals(match(/Supported values: "9:16", "16:9"/)[0].replaceAll('"','`')),match(/Supported values: "9:16", "16:9"/)[0])
    put('referenceImages',match(/supports up to (\d+) reference images/)[1]+' 张',match(/supports up to \d+ reference images[^.]+/)[0]);put('imageInput',true,fieldEvidence.referenceImages)
    put('nativeAudio',true,match(/generate synchronized video and native audio[^.]+/)[0])
-   put('constraints','首尾帧插值为 3–10 秒；更长时长不适用该模式。',match(/First and last frame interpolation supports video durations from 3 to 10\s+seconds/)[0])
+   put('constraints','首尾帧插值为 3–10 秒；更长时长不适用该模式。',match(/First and last frame interpolation supports video durations from 3 to 10[ \t]*(?:\n>?[ \t]*)?seconds/)[0])
   }else{
    if(id==='gemini-nano-banana-2.1'){
     const m=match(/across ([\s\S]+?) output\s+resolutions/);put('dimensions',literals(m[1]),m[0])
