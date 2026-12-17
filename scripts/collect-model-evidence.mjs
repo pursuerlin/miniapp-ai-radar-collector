@@ -4,7 +4,7 @@ import {readFile,writeFile,rename,mkdir} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {createHash} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
-import {validModelEvidence,EVIDENCE_CATEGORIES} from '../src/domain/model-evidence.mjs'
+import {validModelEvidence,evidenceDetailStates,EVIDENCE_CATEGORIES} from '../src/domain/model-evidence.mjs'
 const MAX_EVIDENCE_REQUESTS=110
 const SOURCE_UNAVAILABLE='EVIDENCE_HTTP_567'
 const hash=s=>createHash('sha256').update(s).digest('hex')
@@ -101,6 +101,7 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
  if(previous&&validModelEvidence(previous)&&index.models.length<previous.models.length*.7)throw fail('EVIDENCE_COVERAGE_COLLAPSED')
  const models=[],errors=[],pending=[]
  let stop=false,retryAfterAt=null
+ const verifiedDetails=entry=>!!entry&&['ok','stale'].includes(entry.detailStatus)&&Array.isArray(entry.evaluations)&&entry.evaluations.length>0
  // Reserve reads for both the initial and final index.
  let retries=Math.max(0,Math.min(8,MAX_EVIDENCE_REQUESTS-index.models.length-2))
  function retainFailure(i,row,prior,error){
@@ -108,8 +109,13 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
   errors.push({key:row.id,code})
   if(error.retryAfterAt)retryAfterAt=error.retryAfterAt
   if(/HTTP_429|HTTP_503|ACCESS_CHALLENGE/.test(code))stop=true
-  // Only previously verified details from this exact index version can be retained.
-  models[i]=prior?.detailStatus==='ok'?{...prior,...row,detailStatus:'stale'}:
+  // A failed check must not erase details that were verified before. Keep the last
+  // verified details with their own observation time, marked stale, until a later
+  // run verifies the model again; the index fields and the entry's source time
+  // still follow the current leaderboard generation. A retained record already
+  // carries the generation its details came from, so its own sourceUpdatedAt,
+  // which follows the index, must not be mistaken for that generation.
+  models[i]=verifiedDetails(prior)?{...prior,...row,detailStatus:'stale',detailSourceUpdatedAt:prior.detailSourceUpdatedAt||prior.sourceUpdatedAt}:
    {...row,categories:{},evaluations:[],prices:[],observedAt:started,detailStatus:'missing'}
  }
  async function collectDetail(i,row,path,options){
@@ -117,10 +123,13 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
   models[i]={...row,...facts,observedAt:now(),detailStatus:'ok'}
  }
  for(const [i,row] of index.models.entries()){
-  const prior=previous?.models?.find(r=>r.id===row.id&&r.name===row.name&&r.provider===row.provider&&
+  const same=previous?.models?.find(r=>r.id===row.id&&r.name===row.name&&r.provider===row.provider&&
    r.sourceUpdatedAt===row.sourceUpdatedAt&&r.score===row.score)
-  if(prior?.detailStatus==='ok'&&prior.categoryRanks&&Date.parse(started)-Date.parse(prior.observedAt)<6*3600000){
-   models[i]={...prior,...row}
+  // Retention needs the same model identity only: its details may come from an
+  // earlier index generation, which detailSourceUpdatedAt records.
+  const prior=previous?.models?.find(r=>r.id===row.id&&r.name===row.name&&r.provider===row.provider)
+  if(same?.detailStatus==='ok'&&same.categoryRanks&&Date.parse(started)-Date.parse(same.observedAt)<6*3600000){
+   models[i]={...same,...row}
    continue
   }
   const path='/leaderboard/'+row.id+'.md'
@@ -163,7 +172,7 @@ export async function collectModelEvidence({previous,get=createEvidenceClient(),
 }
 export async function collectModelEvidenceFile({root=process.cwd(),get}={}){
  const file=resolve(root,'src/data/model-evidence.json');let previous;try{previous=JSON.parse(await readFile(file,'utf8'))}catch{}
- try{const data=await collectModelEvidence({previous,get});await mkdir(resolve(root,'src/data'),{recursive:true});await writeFile(file+'.next',JSON.stringify(data)+'\n');await rename(file+'.next',file);console.log(JSON.stringify({models:data.models.length,details:data.models.filter(r=>r.detailStatus==='ok').length,errors:data.errors.length}));return data}
+ try{const data=await collectModelEvidence({previous,get});await mkdir(resolve(root,'src/data'),{recursive:true});await writeFile(file+'.next',JSON.stringify(data)+'\n');await rename(file+'.next',file);console.log(JSON.stringify({models:data.models.length,details:data.models.filter(r=>r.detailStatus==='ok').length,errors:data.errors.length,...evidenceDetailStates(data)}));return data}
  catch(error){
   if(!validModelEvidence(previous))throw error
   const code=/^EVIDENCE_[A-Z0-9_]+$/.test(error.code||'')?error.code:'EVIDENCE_COLLECTION_FAILED'
@@ -172,6 +181,7 @@ export async function collectModelEvidenceFile({root=process.cwd(),get}={}){
   await rename(file+'.next',file)
   const request=error.requestPhase?` (${error.requestPhase}, request ${error.requestNumber})`:''
   console.warn(code+request+'; retained previous evidence')
+  console.log(JSON.stringify({models:data.models.length,details:data.models.filter(r=>r.detailStatus==='ok').length,errors:data.errors.length,...evidenceDetailStates(data)}))
   return data
  }
 }
