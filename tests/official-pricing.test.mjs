@@ -123,3 +123,61 @@ test('Seedream Pro spec still parses when the next section is 4.0 instead of Lit
  const parse=body=>normalizeOfficialDocument(body,'volcengine','seedream-5.0-pro')
  assert.deepEqual(parse(updated).fields,parse(document).fields)
 })
+
+test('Google official documents parse the plain Markdown rendering with the reviewed values',async()=>{
+ const previous={omni:await fixture('google-omni.md'),guide:await fixture('google-image-guide.md'),pricing:await fixture('google-pricing.md'),nano21:await fixture('google-nano21.md'),lite:await fixture('google-lite.md')}
+ const current={omni:await fixture('google-omni-2026-12-16.md'),guide:await fixture('google-image-guide-2026-12-16.md'),pricing:await fixture('google-pricing-2026-12-16.md'),nano21:await fixture('google-nano21-2026-12-16.md'),lite:await fixture('google-lite-2026-12-16.md')}
+ const parse=(body,id)=>normalizeOfficialDocument(body,'google',id)
+ const cases=[
+  ['omni','gemini-omni-1.2-flash'],['guide','gemini-3.1-flash-image'],['guide','gemini-3-pro-image'],['guide','gemini-2.5-flash-image'],
+  ['nano21','gemini-nano-banana-2.1'],['lite','gemini-3.1-flash-lite-image'],
+  ['pricing','gemini-nano-banana-2.1-pricing'],['pricing','gemini-3.1-flash-image-pricing'],['pricing','gemini-3.1-flash-lite-image-pricing'],
+  ['pricing','gemini-3-pro-image-pricing'],['pricing','gemini-2.5-flash-image-pricing'],['pricing','gemini-omni-1.2-flash-pricing'],
+ ]
+ for(const [page,id] of cases){
+  const before=parse(previous[page],id),after=parse(current[page],id)
+  assert.deepEqual(after.fields,before.fields,id)
+  assert.equal(after.sourceNote,before.sourceNote,id)
+ }
+ assert.equal(parse(current.pricing,'gemini-3.1-flash-image-pricing').fields.referencePrice,'0.5K：US$0.045 / 张（仅图片输出）；1K：US$0.067 / 张（仅图片输出）；2K：US$0.101 / 张（仅图片输出）；4K：US$0.151 / 张（仅图片输出）')
+ assert.deepEqual(parse(current.guide,'gemini-3.1-flash-image').fields.dimensions,['512px','1K','2K','4K'])
+ assert.deepEqual(parse(current.omni,'gemini-omni-1.2-flash').fields.dimensions,['360p','720p','1080p（升采样）','4k（升采样）'])
+ // Mutate only the model's own section so that a neighbouring model cannot satisfy the check.
+ const block=(page,model,from,to)=>{const start=current[page].indexOf('{#'+model+'}');const changed=current[page].slice(start,current[page].indexOf('\n## ',start)).replace(from,to);assert.notEqual(changed,current[page].slice(start,current[page].indexOf('\n## ',start)));return current[page].slice(0,start)+changed+current[page].slice(current[page].indexOf('\n## ',start))}
+ for(const [body,id,code] of [
+  [block('pricing','gemini-2.5-flash-image','{#gemini-2.5-flash-image}','{#gemini-2.5-flash-image-preview}'),'gemini-2.5-flash-image-pricing','METADATA_IDENTITY_INVALID'],
+  [block('pricing','gemini-2.5-flash-image','<th>\n\nNot available\n\n</th>\n<th>\n\n$0.30','<th>\n\nUnknown\n\n</th>\n<th>\n\n$0.30'),'gemini-2.5-flash-image-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [block('pricing','gemini-2.5-flash-image','\nStandard\n\n<table>','\nStandard tier\n\n<table>'),'gemini-2.5-flash-image-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [block('pricing','gemini-2.5-flash-image','<th>\n\nPaid Tier, per 1M tokens in USD','<th>\n\nPaid Tier'),'gemini-2.5-flash-image-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [block('pricing','gemini-2.5-flash-image','$0.039 per image','see billing'),'gemini-2.5-flash-image-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [block('pricing','gemini-omni-1.2-flash','$12.00 (video)','$12.00 (audio)'),'gemini-omni-1.2-flash-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [current.guide.replace('\n3.1 Flash Image\n\n| Aspect ratio','\n3.1 Flash Image Pro\n\n| Aspect ratio'),'gemini-3.1-flash-image','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [current.guide.replace('| Aspect ratio | 512px resolution','| Ratio | 512px resolution'),'gemini-3.1-flash-image','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [current.guide.replace(/^\| (\d+:\d+) \| \d+x\d+ \| 1290 \|$/gm,'| $1 | 1024 px | 1290 |'),'gemini-2.5-flash-image','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [current.omni.replace('### Output resolution {#output-resolution}','### Resolutions {#resolutions}'),'gemini-omni-1.2-flash','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [current.omni.replace(/^\| `(?:360p|720p|1080p|4k)` \|[^\n]*\n/gm,''),'gemini-omni-1.2-flash','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [current.omni.replace('from 3 to 10\n> seconds','from 3 to 12\n> seconds'),'gemini-omni-1.2-flash','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+ ]){
+  assert.throws(()=>parse(body,id),error=>error.code===code,id+' '+code)
+ }
+})
+
+test('Google metadata collection reads every registry source from the plain Markdown pages',async()=>{
+ const registry=JSON.parse(await readFile(new URL('../scripts/config/media-metadata-registry.json',import.meta.url),'utf8'))
+ const models=registry.models.filter(m=>m.sources.some(s=>s.source==='google')).map(m=>({...m,sources:m.sources.filter(s=>s.source==='google')}))
+ const pages={
+  'https://aistudio.google.com/docs/omni.md':await fixture('google-omni-2026-12-16.md'),
+  'https://aistudio.google.com/docs/image-generation.md':await fixture('google-image-guide-2026-12-16.md'),
+  'https://aistudio.google.com/docs/pricing.md':await fixture('google-pricing-2026-12-16.md'),
+  'https://aistudio.google.com/docs/models/gemini-nano-banana-2.1.md':await fixture('google-nano21-2026-12-16.md'),
+  'https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image.md':await fixture('google-lite-2026-12-16.md'),
+ }
+ const targets=models.flatMap(m=>m.targets),media={boards:[...new Set(targets.flatMap(t=>t.boards))].map(id=>({id,rows:targets.filter(t=>t.boards.includes(id)).map(t=>({id:t.id,name:t.name,provider:t.provider}))}))}
+ const result=await collectMediaMetadata({registry:{...registry,models},media,fetcher:async url=>{
+  assert.ok(Object.hasOwn(pages,url),url)
+  return new Response(pages[url],{headers:{'Content-Type':'text/markdown'}})
+ }})
+ assert.deepEqual(result.errors,[])
+ assert.equal(result.documentRecords.length,12)
+ assert.ok(result.documentRecords.every(r=>r.status==='ok'))
+})
