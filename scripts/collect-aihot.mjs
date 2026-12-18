@@ -5,25 +5,59 @@ import {validIntelligence} from '../src/domain/intelligence.mjs'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 let nextAihotRequestAt=0
 const read=async file=>{try{return JSON.parse(await readFile(file,'utf8'))}catch(e){if(e.code==='ENOENT')return {};throw e}}
-export function createAihotClient({fetcher=fetch,cache={},now=Date.now(),wait=pause}={}){
+// AIHOT sits behind EdgeOne: 522-525 mean its node could not reach the origin, 567 means Web
+// Protection blocked this client. The first group heals by itself; a block only gets worse
+// with more attempts, so 567 keeps the original three tries however patient the client is.
+const BLOCKED_STATUS=567
+// Total time one collection may spend waiting on a failing upstream, waits plus the failed
+// attempts themselves. A run that cannot get an answer inside it still fails as a whole and
+// keeps the previous snapshot.
+export const AIHOT_RETRY_BUDGET_MS=3*60e3
+export function createAihotClient({fetcher=fetch,cache={},now=Date.now(),wait=pause,clock=Date.now,retryBudgetMs=0}={}){
+ // One budget for the whole client, not per request: once it is spent, later requests try
+ // once and give up instead of each waiting again. Without a budget every request keeps
+ // its original three quick tries, so the collectors that share this client are unaffected.
+ const patient=retryBudgetMs>0
+ let budgetLeft=retryBudgetMs
+ const spend=ms=>{budgetLeft=Math.max(0,budgetLeft-ms)}
+ // Milliseconds to wait before the next attempt, or -1 when this request should give up.
+ const nextDelay=(attempt,limit,retryAfterMs,transport)=>{
+  if(attempt>=limit-1)return -1
+  if(transport){
+   const pause=patient?Math.min(800*2**attempt,20000):700*(attempt+1)
+   return patient&&pause>budgetLeft?-1:pause
+  }
+  const delay=Math.max(patient?Math.min(800*2**attempt,20000):800*(attempt+1),retryAfterMs)
+  // A Retry-After the run cannot afford is the upstream telling us to stop.
+  if(patient?delay>budgetLeft:retryAfterMs>8000)return -1
+  return delay
+ }
  return {cache,async get(path,{maxAge=0,optional404=false}={}){
   const url=path.startsWith('https://')?path:AIHOT_API+path
   if(!aihotUrl(url)||!new URL(url).pathname.startsWith('/api/v1/'))throw Error('AIHOT_ENDPOINT_INVALID')
   const old=cache[url]
   if(old&&now-old.checkedAt<maxAge)return old.body
-  for(let attempt=0;attempt<3;attempt++){
+  for(let attempt=0;;attempt++){
    let response
+   const started=clock()
    try{
     if(fetcher===globalThis.fetch){const reserved=Math.max(Date.now(),nextAihotRequestAt);nextAihotRequestAt=reserved+1300;await wait(Math.max(0,reserved-Date.now()))}
     response=await fetcher(url,{headers:{Accept:'application/json','User-Agent':'Mojing-AI-Radar/0.4 (+https://github.com/pursuerlin/miniapp-ai-radar)',...(old?.etag?{'If-None-Match':old.etag}:{})},signal:AbortSignal.timeout(25000)})
    }
-   catch(error){if(attempt===2)throw error;await wait(700*(attempt+1));continue}
+   catch(error){
+    spend(clock()-started)
+    const delay=nextDelay(attempt,patient?Infinity:3,0,true)
+    if(delay<0)throw error
+    spend(delay);await wait(delay);continue
+   }
    if(response.status===304){if(!old)throw Error('AIHOT_304_WITHOUT_CACHE');cache[url]={...old,checkedAt:now};return old.body}
    if(response.status===404&&optional404){delete cache[url];return null}
-   if(response.status===429||response.status>=500){
+   if(response.status===429||response.status>=500||(patient&&response.status===408)){
+    spend(clock()-started)
     const retry=Number(response.headers.get('retry-after'))
-    if(attempt===2||(Number.isFinite(retry)&&retry>8))throw Error(`AIHOT_HTTP_${response.status}`)
-    await wait(Math.max(800*(attempt+1),Number.isFinite(retry)?retry*1000:0));continue
+    const delay=nextDelay(attempt,patient&&response.status!==BLOCKED_STATUS?Infinity:3,Number.isFinite(retry)?retry*1000:0,false)
+    if(delay<0)throw Error(`AIHOT_HTTP_${response.status}`)
+    spend(delay);await wait(delay);continue
    }
    if(!response.ok)throw Error(`AIHOT_HTTP_${response.status}`)
    const text=await response.text()
@@ -52,7 +86,7 @@ export async function fetchAihotItems(client){
 const mapLimit=async(values,limit,fn)=>{const result=[];for(let i=0;i<values.length;i+=limit)result.push(...await Promise.all(values.slice(i,i+limit).map(fn)));return result}
 export async function collectAihot({client,now=new Date().toISOString(),write=true}={}){
  const cachePath='.cache/aihot/http.json'
- const api=client||createAihotClient({cache:await read(cachePath),now:Date.parse(now)})
+ const api=client||createAihotClient({cache:await read(cachePath),now:Date.parse(now),retryBudgetMs:AIHOT_RETRY_BUDGET_MS})
  const previous=await read('src/data/intelligence.json')
  const [raw,dailyIndex,weeklyIndex,hot]=await Promise.all([fetchAihotItems(api),api.get('/dailies?limit=14').catch(()=>null),api.get('/weeklies?limit=5').catch(()=>null),api.get('/hot-topics').catch(()=>null)])
  for(const index of [dailyIndex,weeklyIndex,hot])if(index&&(!Array.isArray(index.items)||index.count!==index.items.length))throw Error('AIHOT_INDEX_INVALID')
