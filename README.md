@@ -10,6 +10,7 @@ Data is published to https://pursuerlin.github.io/miniapp-ai-radar-data/radar/ a
 - Automatic runs repair overdue sources independently and retain verified snapshots on source failure, without advancing their observation times.
 - The two-hour external heartbeat makes one lightweight AA configuration-list check. A changed model/configuration set triggers the existing full AA collector; score-only changes remain on the normal collection cadence.
 - GitHub scheduling is best effort. `workflow_dispatch` with `heartbeat=true` can fill a delayed news slot.
+- A one-off `workflow_dispatch` input `restore_evidence_from` takes a full data repository commit SHA and restores that snapshot's verified model-evidence details onto models that currently have none, marked stale. Use it with a profile that includes research and leave it empty otherwise; scheduled runs and heartbeats never use it.
 - Tests run on code changes, separately from scheduled collection. Data updates do not build the mini-program.
 - Missing AA credentials stop requested media collection explicitly; they are never treated as a successful update.
 - The collector waits up to 17 minutes for GitHub Pages and verifies that all required public files match the validated snapshot. Verification failures still fail the run.
