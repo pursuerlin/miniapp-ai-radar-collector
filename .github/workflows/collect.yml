@@ -17,6 +17,10 @@ on:
         description: Skip news if recently refreshed
         type: boolean
         default: false
+      restore_evidence_from:
+        description: One-off recovery. Full 40-character data repository commit SHA whose verified model-evidence details are restored onto models that have none. Leave empty; use with a profile that includes research.
+        type: string
+        default: ''
 permissions:
   contents: read
   actions: read
@@ -53,6 +57,14 @@ jobs:
           ssh-key: ${{ secrets.DATA_REPO_DEPLOY_KEY }}
       - name: Restore validated public state
         run: node scripts/bootstrap-public-data.mjs
+      # One-off, never a standing step: scheduled runs, heartbeats and manual runs
+      # without the input skip it entirely.
+      - name: Restore verified evidence details from a historical snapshot
+        if: github.event_name == 'workflow_dispatch' && inputs.restore_evidence_from != '' && !inputs.heartbeat
+        env:
+          RESTORE_EVIDENCE_FROM: ${{ inputs.restore_evidence_from }}
+          INPUT_PROFILE: ${{ inputs.profile || 'news' }}
+        run: node scripts/restore-evidence-from-snapshot.mjs "$RESTORE_EVIDENCE_FROM"
       - name: Collect and validate isolated candidate
         id: collect
         env:
