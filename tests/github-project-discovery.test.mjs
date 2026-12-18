@@ -17,10 +17,16 @@ test('formal release is taken from official exact repository, with real dates an
 test('404 means no formal GitHub release, while offline and malformed payloads never imply absence',async()=>{
  const none=await projectRelease(meta,null,async()=>{throw Error('GITHUB_HTTP_404')},now);assert.equal(none.status,'none');assert.equal(none.observedAt,now)
  assert.equal((await projectRelease(meta,null,fail,now)).status,'unavailable')
- const old=await projectRelease(meta,null,async()=>published,'2026-11-18T00:00:00Z'),before={githubId:meta.id,repo:meta.full_name,release:old}
+ // The published feed's check time is the clock here, and it moves with every
+ // collection. Derive both observation times from it, so the 30-day retention
+ // window is exercised the same way whichever day the feed was published on.
+ const DAY=86400000,recent=new Date(Date.parse(now)-29*DAY).toISOString()
+ const old=await projectRelease(meta,null,async()=>published,recent),before={githubId:meta.id,repo:meta.full_name,release:old}
  const retained=await projectRelease(meta,before,fail,now);assert.equal(retained.retained,true);assert.equal(retained.observedAt,old.observedAt);assert.equal(retained.checkedAt,now)
  assert.equal((await projectRelease({...meta,id:2},before,fail,now)).status,'unavailable')
- assert.equal((await projectRelease(meta,before,fail,'2027-01-01T00:00:00Z')).status,'unavailable')
+ // The window is inclusive at 30 days and has expired after it.
+ assert.equal((await projectRelease(meta,before,fail,new Date(Date.parse(old.observedAt)+30*DAY).toISOString())).retained,true)
+ assert.equal((await projectRelease(meta,before,fail,new Date(Date.parse(old.observedAt)+31*DAY).toISOString())).status,'unavailable')
 })
 test('tasks intersect period, search, saved and operations without changing source ranks',()=>{
  const config=resourceConfig()
@@ -55,6 +61,8 @@ test('usage facts and relations remain bound to reviewed README revision',async(
 test('release observations merge independently from Stars, and a fresh no-release result is authoritative',()=>{
  const before=structuredClone(data),next=structuredClone(data),row=before.projects.find(r=>r.release?.status==='published'),target=next.projects.find(r=>r.id===row.id)
  const later=new Date(Date.parse(data.checkedAt)+60000).toISOString();next.checkedAt=later;target.checkedAt=later;target.observedAt=later;target.stars+=1;target.release={status:'unavailable',checkedAt:later}
+ // Pin the previous observation to one day before the merge (never before the release itself), so retention does not depend on how old the published observation happens to be.
+ row.release={...row.release,observedAt:new Date(Math.max(Date.parse(row.release.publishedAt),Date.parse(later)-86400000)).toISOString()}
  let fused=mergePracticeResources(before,next).projects.find(r=>r.id===row.id);assert.equal(fused.stars,target.stars);assert.equal(fused.release.tag,row.release.tag);assert.equal(fused.release.observedAt,row.release.observedAt);assert.equal(fused.release.retained,true)
  target.release={status:'none',observedAt:later,checkedAt:later};fused=mergePracticeResources(before,next).projects.find(r=>r.id===row.id);assert.equal(fused.release.status,'none')
  target.observedAt='2026-01-01T00:00:00Z';fused=mergePracticeResources(before,next).projects.find(r=>r.id===row.id);assert.equal(fused.stars,row.stars);assert.equal(fused.release.status,'none');assert.equal(validPracticeResources(mergePracticeResources(before,next)),true)
