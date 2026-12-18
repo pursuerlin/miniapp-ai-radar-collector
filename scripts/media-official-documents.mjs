@@ -83,7 +83,7 @@ export function normalizeOfficialDocument(raw,source,id){
     if(tabularVideo){
      const start=[block.indexOf('**Doubao-Seedance-2.x**'),block.indexOf('**Seedance 2.x**')].find(i=>i>=0)??-1
      if(start<0)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-     const table=match(/^\*\*(?:Doubao-)?Seedance[ -]2\.x\*\*\s*\n(?:\n*### 计费单价\s*\n+)?((?:\|[^\n]+\n?)+)/,block.slice(start))[1]
+     const table=match(/^\*\*(?:Doubao-)?Seedance[ -]2\.x\*\*\s*\n(?:\n*#{3,4} 计费单价\s*\n+)?((?:\|[^\n]+\n?)+)/,block.slice(start))[1]
      match(/(?:\|\|\|输入不含视频 \|输入包含视频 \||输入不含视频[\s\S]*?输入包含视频)/,table)
      const rows=table.split('\n').filter(l=>l.startsWith('|')).map(l=>({line:l,cells:l.split('|').slice(1,-1).map(v=>v.replace(/<\/?br\s*\/?>/gi,' ').trim())}))
      const shortLabel='Seedance '+model.replace('doubao-seedance-',''),fullLabel='Doubao-Seedance-'+model.replace('doubao-seedance-','')
@@ -102,13 +102,14 @@ export function normalizeOfficialDocument(raw,source,id){
    }else{
     if(model==='doubao-seedream-5-5'){
      put('imageInputPrice','¥'+money(cells[2])+' / 张',line)
-     const rates=match(/^\* P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)<br><br>\* \1 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)(?:<br><br>\* \3 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?))?$/,cells[3])
+     // The 2026-12-18 table drops the list bullets and adds a third band; the bands must still be contiguous.
+     const rates=match(/^\s*\*?\s*P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)<br><br>\s*\*?\s*\1 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)(?:<br><br>\s*\*?\s*\3 < P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?))?$/,cells[3])
      const [,firstLimit,firstPrice,secondLimit,secondPrice,thirdLimit,thirdPrice]=rates
      const prices=[`总像素 ≤ ${firstLimit}：¥${firstPrice} / 张`,`${firstLimit}–${secondLimit}（不含下限）：¥${secondPrice} / 张`]
      if(thirdLimit)prices.push(`${secondLimit}–${thirdLimit}（不含下限）：¥${thirdPrice} / 张`)
      put('referencePrice',prices.join('；'),line)
     }else if(model==='doubao-seedream-5-0-pro'){
-     const input=match(/^\* 首张免费<br><br>\* 第 2 张起：(\d+(?:\.\d+)?)$/,cells[2]);put('imageInputPrice','首张免费；第 2 张起 ¥'+input[1]+' / 张',line)
+     const input=match(/^\s*\*?\s*首张免费<br><br>\s*\*?\s*第 2 张起：(\d+(?:\.\d+)?)$/,cells[2]);put('imageInputPrice','首张免费；第 2 张起 ¥'+input[1]+' / 张',line)
      const single=section('**单图生成场景：**','**图层拆分场景：**',cells[3]),rates=match(/P ≤ (\d+(?:\.\d+)?M)：(\d+(?:\.\d+)?)[\s\S]*?P \\> \1：(\d+(?:\.\d+)?)/,single)
      put('referencePrice',`单图生成：总像素 ≤ ${rates[1]} ¥${rates[2]} / 张；超过 ${rates[1]} ¥${rates[3]} / 张`,single)
     }else{
@@ -134,35 +135,34 @@ export function normalizeOfficialDocument(raw,source,id){
     }))
     const starts=rows.filter(row=>/^\*\*MiniMax-H3-Max\*\*( |$)/.test(row.cells[0]?.text??''))
     if(starts.length!==1)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-    const first=starts[0],second=rows[rows.indexOf(first)+1]
-    if(first.cells[0].span!=='2'||first.cells.length!==headers.length||second?.cells.length!==4)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-
-    const [resolution768,...fields768]=first.cells.slice(1).map(cell=>cell.text)
-    const [resolution480,...fields480]=second.cells.map(cell=>cell.text)
-    if(resolution768!=='768P'||resolution480!=='480P')fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-    if(hasTaskType&&(fields768.shift()!=='All'||fields480.shift()!=='All'))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-    const [output768,input768,image768]=fields768
-    const [output480,input480,image480]=fields480
+    // H3 Max gained a 1080P tier on 2026-12-18. Read the whole row group that its rowSpan declares.
+    const first=starts[0],span=Number(first.cells[0].span),group=rows.slice(rows.indexOf(first),rows.indexOf(first)+span)
+    if(!Number.isInteger(span)||span<2||group.length!==span||first.cells.length!==headers.length||group.slice(1).some(row=>row.cells.length!==headers.length-(hasTaskType?2:1)))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+    const tiers=[first.cells.slice(1).map(cell=>cell.text),...group.slice(1).map(row=>row.cells.map(cell=>cell.text))]
+    // Reviewed tier sets only: the 1080P tier was added on 2026-12-18; the older table lists two tiers.
+    if(!['1080P|768P|480P','768P|480P'].includes(tiers.map(tier=>tier[0]).join('|')))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+    if(hasTaskType&&tiers.some(tier=>tier[1]!=='All'))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+    const rates=tiers.map(tier=>hasTaskType?tier.slice(2):tier.slice(1))
     const money=value=>match(/^\$(\d+(?:\.\d+)?)$/,value)[1]
-    const rowEvidence=first.evidence+' '+second.evidence
+    const rowEvidence=group.map(row=>row.evidence).join(' ')
     let imageRate,freeImages,imageEvidence
     if(hasTaskType){
-     if(first.cells.at(-1).span!=='2')fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-     const rate=match(/^\$(\d+(?:\.\d+)?) first (\d+) free$/,image768)
+     if(first.cells.at(-1).span!==String(span))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+     const rate=match(/^\$(\d+(?:\.\d+)?) first (\d+) free$/,rates[0][2])
      imageRate=rate[1]
      freeImages=rate[2]
      imageEvidence=rowEvidence
      match(/\* \*\*Audio input\*\*: Free for all extended models\./,block)
     }else{
-     imageRate=money(image768)
-     if(money(image480)!==imageRate)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+     imageRate=money(rates[0][2])
+     if(rates.some(tier=>money(tier[2])!==imageRate))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
      const footnote=match(/\* \*\*MiniMax-H3-Max\*\*: The first \*\*(\d+) images\*\* per task are free;[^\n]+/,block)
      match(/Audio input is free\./,footnote[0])
      freeImages=footnote[1]
      imageEvidence=footnote[0]+' '+rowEvidence
     }
-    put('videoOutputPrice',`768P：US$${money(output768)} / 秒；480P：US$${money(output480)} / 秒`,rowEvidence)
-    put('inputPrice',`768P 视频：US$${money(input768)} / 秒；480P 视频：US$${money(input480)} / 秒`,rowEvidence)
+    put('videoOutputPrice',tiers.map((tier,index)=>`${tier[0]}：US$${money(rates[index][0])} / 秒`).join('；'),rowEvidence)
+    put('inputPrice',tiers.map((tier,index)=>`${tier[0]} 视频：US$${money(rates[index][1])} / 秒`).join('；'),rowEvidence)
     put('imageInputPrice',`每任务前 ${freeImages} 张免费；额外每张 US$${imageRate}`,imageEvidence)
     sourceNote='MiniMax 官方 H3 Max 标准价，输出和输入分别计费；AA 此模型由 Fal 提供，不能据此认定 Fal 收费相同。音频输入免费，实际费用以对应渠道账单为准。'
    }else if(model==='MiniMax-H3'){
@@ -192,25 +192,40 @@ export function normalizeOfficialDocument(raw,source,id){
    put('outputFormat',['svg','gif'],match(/Both models support[^\n]+SVG output[^\n]+/,s)[0])
    sourceNote='此处仅列官方明确归属 2.6 的能力；SVG/GIF 有模式与权限限制，不能据此认定 AA 的 max 档设置。'
   }else{
-   match(new RegExp('`'+modelId.replaceAll('.','\\.')+'`'))
+   // Since 2026-12-18 these pages list the selectable models only as a quoted enum under `model`, and
+   // describe quality and size in new wording. gpt-image-2 is no longer selectable; the size section
+   // documents it as deprecated, so it is accepted only while that sentence still names it.
    const quality=section('- `quality:',editing?'- `safety_identifier:':'- `response_format:')
-   match(editing?/GPT image models support `low`, `medium`,\s*and `high`/:/`high`, `medium` and `low` are supported for the GPT image models/,quality)
-   const values=['low','medium','high','auto']
-   if(id.includes('2.5')){match(new RegExp('`'+modelId.replaceAll('.','\\.')+'`[\\s\\S]*?also support `xhigh` and `max`'),quality);values.splice(3,0,'xhigh','max')}
-   put('quality',values,quality)
    const size=section('- `size:',editing?'### Returns':'- `user:')
-   const standard=match(/standard sizes ([^.]+) are supported by the GPT image models/,size)
-   put('dimensions',literals(standard[1]),standard[0])
+   const modelBlock=match(/^- `model:[^\n]*\n([\s\S]*?)(?=^- `)/m)[1],listed=[...modelBlock.matchAll(/^\s*- `"([^"]+)"`$/gm)].map(m=>m[1])
+   if(!listed.length)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+   const deprecation=()=>match(/The deprecated `gpt-image-2` and `gpt-image-2-2026-04-21` models support custom sizes\s+until their scheduled shutdown on ([A-Z][a-z]+ \d{1,2}, \d{4})\./,size)
+   const deprecated=listed.includes(modelId)?null:match(/The deprecated `[^`]+`(?: and `[^`]+`)? models support custom sizes\s+until their scheduled shutdown on [A-Z][a-z]+ \d{1,2}, \d{4}\./,size)[0]
+   if(!listed.includes(modelId)&&!deprecated.includes('`'+modelId+'`'))fail('METADATA_IDENTITY_INVALID')
+   match(/Output quality defaults to `auto`\. Choose `low`, `medium`, or `high`\./,quality)
+   const values=['low','medium','high','auto']
+   const extended=match(/GPT Image ([\d.]+(?: and [\d.]+)?) (Sunburst and Flare) also support `xhigh` and `max`\./,quality)
+   const [,version,variant]=match(/^gpt-image-(\d+(?:\.\d+)?)(?:-(\w+))?$/,modelId)
+   if(extended[1].split(' and ').includes(version)&&extended[2].toLowerCase().split(' and ').includes(variant))values.splice(3,0,'xhigh','max')
+   put('quality',values,quality)
+   const standard=match(/Use `auto` \(default\) or a standard size such as ([^.]+)\./,size)
+   const dimensions=literals(standard[1])
+   if(dimensions.length!==3||!dimensions.every(v=>/^\d+x\d+$/.test(v)))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+   put('dimensions',dimensions,standard[0])
    if(!['gpt-image-1.5','gpt-image-2.6-sunburst','gpt-image-2.6-flare'].includes(modelId)){
-    const text=match(/For `gpt-image-2`[\s\S]*?current pixel and edge limits\./,size)[0]
-    const limits=match(/divisible by (\d+)[\s\S]*?between ([\d:]+) and ([\d:]+)[\s\S]*?above `([^`]+)`[\s\S]*?maximum supported resolution is `([^`]+)`/,text)
-    put('constraints',`自定义尺寸宽高均为 ${limits[1]} 的倍数；比例 ${limits[2]}–${limits[3]}；超过 ${limits[4]} 为实验性，最大 ${limits[5]}，另受像素和边长限制。`,text)
+    // The custom-size limits are shared; the experimental range is stated for GPT Image 2.5 only.
+    const custom=modelId==='gpt-image-2'?deprecation()[0]:match(/Sunburst and Flare also support custom `WIDTHxHEIGHT` sizes such as `[^`]+`\./,size)[0]
+    const limits=match(/Both edges must be multiples of (\d+) and at most ([\d,]+) pixels\.\s+The aspect ratio must be\s+between ([\d:]+) and ([\d:]+), with ([\d,]+) to ([\d,]+) pixels in total\./,size)
+    let text=`自定义尺寸宽高均为 ${limits[1]} 的倍数，单边不超过 ${limits[2]} 像素；比例 ${limits[3]}–${limits[4]}；总像素 ${limits[5]}–${limits[6]}`,evidence=custom+' '+limits[0]
+    if(modelId.includes('2.5')){const experimental=match(/For GPT Image 2\.5,\s+resolutions above `([^`]+)` are experimental\./,size);text+='；超过 '+experimental[1]+' 为实验性';evidence+=' '+experimental[0]}
+    put('constraints',text+'。',evidence)
    }
    const n=section('- `n:','- `output_compression:');const count=match(/minimum: (\d+)`, `maximum: (\d+)/,n)
    put('imageCount',`${count[1]} – ${count[2]}`,n)
    // The generation endpoint does not prove image input or edit-specific limits.
    if(editing){const images=section('- `images:','- `prompt:');const refs=match(/maxItems: (\d+)/,images);put('referenceImages','最多 '+refs[1]+' 张',images);put('imageInput',true,images)}
    sourceNote=editing?'官方图片编辑接口选项；GIF/SVG 等额外模式有模型与项目权限限制。':'官方图片生成接口选项；编辑模式的参考图限制另行核验，不能将通用枚举视为该版本全部支持。'
+   if(modelId==='gpt-image-2'){const shutdown=new Date(deprecation()[1]+' UTC');if(Number.isNaN(shutdown.getTime()))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');sourceNote+='官方文档已将该模型标为弃用，自定义尺寸支持至计划关闭日 '+shutdown.toISOString().slice(0,10)+'。'}
   }
  }else if(source==='google'){
   match(new RegExp('`'+id.replaceAll('.','\\.')+'`'))
@@ -276,17 +291,30 @@ export function normalizeOfficialDocument(raw,source,id){
  }else if(source==='volcengine'){
   const doc=raw.replaceAll('\\-','-')
   if(id.includes('seedance')){
-   const modelIds=match(/^\|Model ID[^\n]+/m,doc)[0].split('|').map(x=>x.trim()),column=modelIds.indexOf(id)
-   if(column<3)fail('METADATA_IDENTITY_INVALID')
-   function cell(name){const line=doc.split('\n').find(l=>l.startsWith('|')&&l.includes(name));if(!line)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const value=line.split('|')[column]?.trim();if(!value)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');return value}
-   const resolution=cell('输出分辨率'),dimensions=[...resolution.matchAll(/\b(480p|720p|1080p|4K)\b/g)].map(m=>m[1]);put('dimensions',dimensions,resolution)
-   const ratio=cell('输出宽高比');put('aspectRatio',[...ratio.matchAll(/\b\d+:\d+\b/g)].map(m=>m[0]),ratio)
-   const duration=cell('输出时长'),range=match(/(\d+)~(\d+) 秒/,duration);put('duration',`${range[1]} – ${range[2]} 秒`,duration)
-   const audio=cell('生成有声视频');if(!['✓','●','◉'].includes(audio))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('nativeAudio',true,'生成有声视频：'+audio+'；Model ID：'+id)
+   // The 2.5 page (2026-12-18) moved the model IDs from a "Model ID" header row into a "模型 ID" row and
+   // relabelled its output rows; the 2.0 page still serves the earlier table. Read either table as one block
+   // so that a row can never be taken from another table on the page.
+   const lines=doc.split('\n'),header=lines.findIndex(l=>/^\|\s*(?:\*\*)?(?:Model ID|模型 ID)(?:\*\*)?\s*\|/.test(l))
+   if(header<0)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+   let from=header,to=header
+   while(from>0&&lines[from-1].startsWith('|'))from--
+   while(to<lines.length-1&&lines[to+1].startsWith('|'))to++
+   const table=lines.slice(from,to+1),column=table[header-from].split('|').map(x=>x.trim()).indexOf(id)
+   if(column<2)fail('METADATA_IDENTITY_INVALID')
+   function row(...names){const line=table.find(l=>names.some(name=>l.includes(name)));if(!line)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const value=line.split('|')[column]?.trim();if(!value)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');return {line,value}}
+   const cell=(...names)=>row(...names).value
+   const resolution=cell('输出分辨率','[分辨率]('),dimensions=[...resolution.matchAll(/\b(480p|720p|1080p|4K)\b/g)].map(m=>m[1]);put('dimensions',dimensions,resolution)
+   const ratio=cell('输出宽高比','[宽高比](');put('aspectRatio',[...ratio.matchAll(/\b\d+:\d+\b/g)].map(m=>m[0]),ratio)
+   const duration=cell('输出时长','[时长]('),range=match(/(\d+)~(\d+) 秒/,duration);put('duration',`${range[1]} – ${range[2]} 秒`,duration)
+   const audio=row('[生成有声视频]','[原生多语言视频]('),multilingual=audio.line.includes('[原生多语言视频](')
+   if(!['✓','●','◉'].includes(audio.value))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+   // The 2.5 table replaced its audio row with native multilingual video; audio generation is stated in prose.
+   const audioNote=multilingual?match(/Seedance-2\.5 系列原生支持多种语言的提示词输入和有声视频生成/,doc)[0]:''
+   put('nativeAudio',true,(multilingual?'原生多语言视频':'生成有声视频')+'：'+audio.value+(audioNote?'；'+audioNote:'')+'；Model ID：'+id)
    const input=cell(id.includes('2-5')?'首帧生视频':'图生视频-首帧');if(!['✓','●','◉'].includes(input))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('imageInput',true,'首帧生视频：'+input+'；Model ID：'+id)
-   const format=cell('输出视频格式');put('outputFormat',format.split(',').map(x=>x.trim()),format)
+   const format=cell('输出视频格式','[视频格式](');put('outputFormat',format.split(/,|<br\s*\/?>/).map(x=>x.trim()).filter(Boolean),format)
    if(id.includes('2-5')){
-    const refs=cell('参考素材数量上限'),count=match(/（(\d+)张图/,refs);put('referenceImages',`全模态参考最多 ${count[1]} 张；首帧 1 张、首尾帧 2 张`,refs)
+    const refs=cell('参考素材数量上限'),count=match(/(\d+)\s*张图/,refs);put('referenceImages',`全模态参考最多 ${count[1]} 张；首帧 1 张、首尾帧 2 张`,refs)
     put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance[ -]2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/,doc)[0])
    }else put('constraints','4K 使用 H.265/HEVC 10bit 编码，部分播放器或浏览器可能无法直接播放。',match(/4K 视频采用 H\.265\/HEVC 编码格式输出，部分播放器或浏览器可能无法直接播放/,doc)[0])
    sourceNote='所列为火山方舟对应系列与日期版本的接口规格；AA 未披露是否采用同一服务端修订，不能将官方可选配置当作榜单评测配置。'
