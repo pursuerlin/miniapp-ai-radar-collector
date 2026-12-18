@@ -39,20 +39,39 @@ export function restoreEvidenceDetails(current,snapshot){
  return {data:{...current,models},restored,skipped}
 }
 
+// The checkout authenticates through its own local config: actions/checkout
+// writes core.sshCommand for a deploy key and http.<url>.extraheader for a
+// token. Keys are matched lowercased, as git reports them for --get-regexp.
+const CREDENTIAL_KEYS='^(core\\.sshcommand|http\\..*\\.extraheader)$'
+export async function checkoutCredentials(site){
+ let stdout=''
+ try{({stdout}=await runFile('git',['-C',site,'config','--local','-z','--get-regexp',CREDENTIAL_KEYS]))}
+ // No match is not a failure: the remote may be public.
+ catch(error){if(error.code!==1)throw error}
+ return stdout.split('\0').filter(Boolean).map(entry=>{const end=entry.indexOf('\n');return end<0?[entry,null]:[entry.slice(0,end),entry.slice(end+1)]})
+}
+// Git says why on stderr, and execFile keeps it on the error. A remote URL or a
+// header can carry a secret, so userinfo and authorization values are masked.
+const gitDetail=error=>{
+ const text=String(error?.stderr??error?.message??error).trim()
+ const detail=text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi,'$1<redacted>@').replace(/((?:proxy-)?authorization\s*:\s*).*$/gim,'$1<redacted>')
+ return detail||'git reported no error output'
+}
 // The published state is checked out shallow, and fetching a historical commit
 // into it would move its shallow boundary right before the publish step rebases.
 // Read the snapshot through a throwaway bare repository instead, using the
-// checkout's own remote. The revision must be a full object name: a server
-// cannot resolve an abbreviated one, and an abbreviation can become ambiguous.
+// checkout's own remote and credentials. The revision must be a full object
+// name: a server cannot resolve an abbreviated one, and an abbreviation can
+// become ambiguous.
 export async function readEvidenceSnapshot(revision,{site='state/data-site'}={}){
  if(typeof revision!=='string'||!/^[0-9a-f]{40}$/.test(revision))throw Error('EVIDENCE_RESTORE_REVISION_INVALID')
  const remote=(await runFile('git',['-C',site,'remote','get-url','origin'])).stdout.trim()
+ const credentials=(await checkoutCredentials(site)).flatMap(([key,value])=>value===null?[]:['-c',key+'='+value])
  const store=await mkdtemp(join(tmpdir(),'evidence-snapshot-'))
  try{
-  try{
-   await runFile('git',['-C',store,'init','--bare','--quiet'])
-   await runFile('git',['-C',store,'fetch','--quiet','--depth=1',remote,revision])
-  }catch{throw Error('EVIDENCE_RESTORE_REVISION_UNAVAILABLE')}
+  await runFile('git',['-C',store,'init','--bare','--quiet'])
+  try{await runFile('git',['-C',store,...credentials,'fetch','--quiet','--depth=1',remote,revision])}
+  catch(error){throw Error('EVIDENCE_RESTORE_REVISION_UNAVAILABLE: '+gitDetail(error))}
   const {stdout}=await runFile('git',['-C',store,'show',revision+':'+SNAPSHOT_PATH],{maxBuffer:64*1024*1024})
   try{return JSON.parse(stdout)}catch{throw Error('EVIDENCE_RESTORE_SNAPSHOT_UNREADABLE')}
  }finally{await rm(store,{recursive:true,force:true})}
