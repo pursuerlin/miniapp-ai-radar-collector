@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {access,mkdir,mkdtemp,readFile,realpath,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parse} from 'yaml'
@@ -117,6 +119,65 @@ test('the file restore writes only what it restored, and an empty input reads an
 test('a revision is only ever a full object name',async()=>{
  for(const revision of ['12cce66db9','main','--upload-pack=touch /tmp/pwned','12cce66db91ef0c21bae8abb0a86500b7aafdbc0;id',undefined,null,42])
   await assert.rejects(readEvidenceSnapshot(revision),/REVISION_INVALID/)
+})
+
+test('the snapshot fetch authenticates with the checkout\'s own SSH configuration and leaves the checkout shallow',async()=>{
+ const run=promisify(execFile),git=(cwd,args)=>run('git',['-C',cwd,...args])
+ const root=await realpath(await mkdtemp(join(tmpdir(),'evidence-ssh-')))
+ const savedSsh=process.env.GIT_SSH_COMMAND
+ try{
+  const work=join(root,'work'),remote=join(root,'remote.git'),site=join(root,'site')
+  const key=join(root,'deploy-key'),log=join(root,'ssh.log'),denied=join(root,'denied.log')
+  // A history whose older commit holds the snapshot; the newer one no longer has it.
+  const older={collectedAt:'2026-01-02T00:00:00.000Z',marker:'older generation'}
+  await mkdir(join(work,'public/radar'),{recursive:true})
+  await run('git',['init','--quiet','-b','main',work])
+  const commit=async(message,content)=>{
+   await writeFile(join(work,'public/radar/model-evidence.json'),JSON.stringify(content))
+   await git(work,['add','-A'])
+   await git(work,['-c','user.name=test','-c','user.email=test@example.com','-c','commit.gpgsign=false','commit','--quiet','-m',message])
+  }
+  await commit('snapshot',older)
+  const revision=(await git(work,['rev-parse','HEAD'])).stdout.trim()
+  assert.match(revision,/^[0-9a-f]{40}$/)
+  await commit('next',{...older,marker:'current generation'})
+  await run('git',['clone','--quiet','--bare',work,remote])
+  // The server hands out the named object, as GitHub does.
+  await git(remote,['config','uploadpack.allowAnySHA1InWant','true'])
+  // The checkout the workflow makes: shallow, with an SSH origin.
+  await run('git',['clone','--quiet','--depth=1','file://'+remote,site])
+  await git(site,['remote','set-url','origin','ssh://git@evidence.invalid'+remote])
+  await writeFile(key,'not-a-real-key')
+  // Stands in for ssh: records how it was called, then runs the command git asks for.
+  await writeFile(join(root,'ssh'),`#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nfor last; do :; done\nexec sh -c "$last"\n`,{mode:0o755})
+  await writeFile(join(root,'denied-ssh'),`#!/bin/sh\nprintf '%s\\n' "$*" >> '${denied}'\nexit 1\n`,{mode:0o755})
+  // GIT_SSH_COMMAND wins over core.sshCommand, so an inherited one must not be used.
+  process.env.GIT_SSH_COMMAND=join(root,'denied-ssh')
+  // An SSH origin with no key configured is reported, not attempted and failed.
+  await assert.rejects(readEvidenceSnapshot(revision,{site}),/EVIDENCE_RESTORE_SSH_CONFIG_MISSING/)
+  await assert.rejects(access(denied),{code:'ENOENT'})
+  // With the checkout's command the fetch goes through ssh with that key.
+  await git(site,['config','core.sshCommand',join(root,'ssh')+' -i '+key])
+  assert.deepEqual(await readEvidenceSnapshot(revision,{site}),older)
+  const calls=await readFile(log,'utf8')
+  assert.match(calls,new RegExp('-i '+key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')))
+  assert.match(calls,/git@evidence\.invalid/)
+  await assert.rejects(access(denied),{code:'ENOENT'})
+  // The checkout itself is untouched: same commit, same shallow boundary, same config.
+  assert.equal((await git(site,['rev-parse','HEAD'])).stdout.trim(),(await git(work,['rev-parse','HEAD'])).stdout.trim())
+  assert.match(await readFile(join(site,'.git/shallow'),'utf8'),/^[0-9a-f]{40}\n$/)
+  assert.equal((await git(site,['rev-list','--count','HEAD'])).stdout.trim(),'1')
+  assert.match((await git(site,['config','--get','remote.origin.url'])).stdout,new RegExp('^ssh://git@evidence\\.invalid'))
+  // A remote that needs no key is read exactly as before, with no ssh call.
+  await git(site,['config','--unset','core.sshCommand'])
+  await git(site,['remote','set-url','origin','file://'+remote])
+  await rm(log)
+  assert.deepEqual(await readEvidenceSnapshot(revision,{site}),older)
+  await assert.rejects(access(log),{code:'ENOENT'})
+ }finally{
+  if(savedSsh===undefined)delete process.env.GIT_SSH_COMMAND;else process.env.GIT_SSH_COMMAND=savedSsh
+  await rm(root,{recursive:true,force:true})
+ }
 })
 
 test('a restored file is retained on the next failed check and replaced by the next verified one',async()=>{

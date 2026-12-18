@@ -39,19 +39,40 @@ export function restoreEvidenceDetails(current,snapshot){
  return {data:{...current,models},restored,skipped}
 }
 
+// An SSH remote, either a URL or the scp-like form. Anything else (https, git,
+// file) does not go through ssh and needs no key.
+const sshRemote=url=>{
+ if(/^[a-z][a-z0-9+.-]*:\/\//i.test(url))return /^(?:ssh|git\+ssh):\/\//i.test(url)
+ return /^[^/]+@[^/]+:/.test(url)
+}
+// GIT_SSH_COMMAND takes precedence over core.sshCommand, so a value inherited
+// from the environment would silently replace the checkout's own configuration.
+const envWithoutSshCommand=()=>{const env={...process.env};delete env.GIT_SSH_COMMAND;return env}
+const siteSshCommand=async site=>{
+ try{return (await runFile('git',['-C',site,'config','--get','core.sshCommand'])).stdout.trim()}
+ catch{return ''}
+}
+
 // The published state is checked out shallow, and fetching a historical commit
 // into it would move its shallow boundary right before the publish step rebases.
 // Read the snapshot through a throwaway bare repository instead, using the
 // checkout's own remote. The revision must be a full object name: a server
 // cannot resolve an abbreviated one, and an abbreviation can become ambiguous.
+// The checkout's deploy key is configured on the checkout alone (actions/checkout
+// writes it to that repository's core.sshCommand), so the fetch is given the
+// same command; without it an SSH remote fails on publickey.
 export async function readEvidenceSnapshot(revision,{site='state/data-site'}={}){
  if(typeof revision!=='string'||!/^[0-9a-f]{40}$/.test(revision))throw Error('EVIDENCE_RESTORE_REVISION_INVALID')
  const remote=(await runFile('git',['-C',site,'remote','get-url','origin'])).stdout.trim()
+ const sshCommand=await siteSshCommand(site)
+ if(sshRemote(remote)&&!sshCommand)throw Error('EVIDENCE_RESTORE_SSH_CONFIG_MISSING: '+site+' has an SSH origin but no core.sshCommand')
  const store=await mkdtemp(join(tmpdir(),'evidence-snapshot-'))
  try{
   try{
    await runFile('git',['-C',store,'init','--bare','--quiet'])
-   await runFile('git',['-C',store,'fetch','--quiet','--depth=1',remote,revision])
+   const fetch=['-C',store,'fetch','--quiet','--depth=1',remote,revision]
+   // Only a configured command is passed on; an empty one would be an override too.
+   await runFile('git',[...(sshCommand?['-c','core.sshCommand='+sshCommand]:[]),...fetch],{env:envWithoutSshCommand()})
   }catch{throw Error('EVIDENCE_RESTORE_REVISION_UNAVAILABLE')}
   const {stdout}=await runFile('git',['-C',store,'show',revision+':'+SNAPSHOT_PATH],{maxBuffer:64*1024*1024})
   try{return JSON.parse(stdout)}catch{throw Error('EVIDENCE_RESTORE_SNAPSHOT_UNREADABLE')}
