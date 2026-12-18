@@ -233,3 +233,43 @@ test('AA model addresses accept URL unreserved characters and reject redirects o
   assert.equal(calls,1,'invalid addresses are rejected before requesting any detail page')
  }
 })
+
+// A new index edition can leave deprecated releases without a score on their own
+// detail page while the page itself is read correctly. Those rows are verified
+// records with real context, speed, latency and prices; only score and cost are absent.
+test('deprecated detail releases keep their rows when the current edition has not scored them',async()=>{
+ const fixture=JSON.parse(await readFile(new URL('./fixtures/aa-deprecated-2026-11-19.json',import.meta.url),'utf8'))
+ const models=releaseModels()
+ const unscored=slug=>fixture.pages[slug].map(model=>({...model,intelligenceIndex:null,intelligenceIndexCostPerTask:undefined}))
+ const {data}=await collectCurrentAa({supplementSlugs:['gpt-6-1-sol','gpt-6-astra'],previousIndexVersion:'v5.0.0',fetchPage:async url=>{
+  if(url.endsWith('/leaderboards/models'))return releaseFlight(models)
+  const slug=url.split('/').pop()
+  if(fixture.pages[slug])return flight(unscored(slug))
+  return flight(releaseDetails(models.filter(m=>url.endsWith('/'+m.release.slug))))
+ }})
+ assert.equal(data.additionalRows.length,10)
+ assert.ok(data.additionalRows.every(row=>row.score===null&&row.cost===null))
+ assert.ok(data.additionalRows.every(row=>row.detailStatus==='verified'&&row.deprecated===true&&row.rankingScope==='detail'))
+ assert.equal(data.additionalRows[0].priceInput,2,'prices AA still publishes for the release are kept')
+ assert.deepEqual(data.provenance.supplementErrors,[])
+ assert.equal(validBenchmark(data),true)
+})
+
+test('benchmark validation keeps the ranking board guard and every per-row supplement check',()=>{
+ const row=(i,score)=>({id:'model-'+i,name:'Model '+i,provider:'Example',score,cost:null,openWeight:false})
+ const extra=i=>({id:'deprecated-'+i,name:'Deprecated '+i,provider:'Example',score:null,cost:null,openWeight:false,rankingScope:'detail',deprecated:true,detailStatus:'verified',
+  observedAt:new Date().toISOString(),sourceModelId:`0000000${i}-0000-4000-8000-000000000000`,detailSourceUrl:`https://artificialanalysis.ai/models/deprecated-${i}`})
+ const base={schemaVersion:1,collectedAt:new Date().toISOString(),source:'https://artificialanalysis.ai/leaderboards/models',indexVersion:'v5.1',coverage:{listed:30,ranked:29},
+  rows:Array.from({length:30},(_,i)=>row(i,i?60-i:null)),additionalRows:[extra(1),extra(2)]}
+ assert.equal(validBenchmark(base),true)
+ assert.equal(validBenchmark({...base,additionalRows:undefined}),true)
+ assert.equal(validBenchmark({...base,additionalRows:[]}),true)
+ assert.equal(validBenchmark({...base,additionalRows:[{...extra(1),score:50}]}),true)
+ assert.equal(validBenchmark({...base,rows:base.rows.map(r=>({...r,score:null}))}),false,'a ranking board with no score at all is still a broken page')
+ for(const patch of [{rankingScope:'ranking'},{deprecated:false},{detailStatus:'unavailable'},{observedAt:'not a date'},{observedAt:new Date(Date.now()+3600000).toISOString()},
+  {sourceModelId:'not-a-uuid'},{detailSourceUrl:'https://example.com/models/deprecated-1'},{score:'50'},{cost:-1},{openWeight:'yes'},{name:undefined}]){
+  assert.equal(validBenchmark({...base,additionalRows:[{...extra(1),...patch}]}),false,JSON.stringify(patch))
+ }
+ assert.equal(validBenchmark({...base,additionalRows:[extra(1),{...extra(2),id:extra(1).id}]}),false,'supplement ids stay unique')
+ assert.equal(validBenchmark({...base,additionalRows:[extra(1),{...extra(2),sourceModelId:extra(1).sourceModelId}]}),false,'supplement source ids stay unique')
+})
