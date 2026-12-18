@@ -181,3 +181,142 @@ test('Google metadata collection reads every registry source from the plain Mark
  assert.equal(result.documentRecords.length,12)
  assert.ok(result.documentRecords.every(r=>r.status==='ok'))
 })
+
+test('OpenAI image reference pages parse the 2026-12-18 layout with the reviewed values',async()=>{
+ const generate=await fixture('openai-generate-2026-12-18.md'),edit=await fixture('openai-edit-2026-12-18.md')
+ const parse=(body,id)=>normalizeOfficialDocument(body,'openai',id)
+ const sizes=['1024x1024','1536x1024','1024x1536'],limits='自定义尺寸宽高均为 16 的倍数，单边不超过 3840 像素；比例 1:3–3:1；总像素 655,360–8,294,400'
+ for(const page of [generate,edit]){
+  const editing=page===edit,suffix=editing?'-edit':''
+  for(const model of ['gpt-image-2','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2.6-sunburst','gpt-image-2.6-flare']){
+   const id=model+suffix+(model.includes('2.6')&&!editing?'-generate':'')
+   const {fields,sourceNote}=parse(page,id)
+   const extended=model.includes('2.5')||model.includes('2.6')
+   assert.deepEqual(fields.quality,extended?['low','medium','high','xhigh','max','auto']:['low','medium','high','auto'],id)
+   assert.deepEqual(fields.dimensions,sizes,id)
+   assert.equal(fields.imageCount,'1 – 10',id)
+   if(model.includes('2.6'))assert.equal(fields.constraints,undefined,id)
+   else assert.equal(fields.constraints,limits+(model.includes('2.5')?'；超过 2560x1440 为实验性':'')+'。',id)
+   if(editing){assert.equal(fields.referenceImages,'最多 16 张',id);assert.equal(fields.imageInput,true,id)}else assert.equal(fields.referenceImages,undefined,id)
+   // gpt-image-2 is no longer selectable; the page only documents it as deprecated.
+   assert.equal(/2027-02-10/.test(sourceNote),model==='gpt-image-2',id)
+  }
+ }
+ assert.match(parse(edit,'gpt-image-2-edit').sourceNote,/计划关闭日 2027-02-10/)
+ for(const [body,id,code] of [
+  [generate.replaceAll('"gpt-image-2.5-sunburst"','"gpt-image-2.5-sunburst-pro"'),'gpt-image-2.5-sunburst','METADATA_IDENTITY_INVALID'],
+  [generate.replaceAll('"gpt-image-2.6-sunburst"','"gpt-image-2.6-sunburst-pro"'),'gpt-image-2.6-sunburst-generate','METADATA_IDENTITY_INVALID'],
+  [edit.replaceAll('The deprecated `gpt-image-2` and `gpt-image-2-2026-04-21` models','The deprecated `gpt-image-1` and `gpt-image-1-2026-04-21` models'),'gpt-image-2-edit','METADATA_IDENTITY_INVALID'],
+  [generate.replace('Choose `low`, `medium`, or `high`.','Choose `low` or `high`.'),'gpt-image-2','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [generate.replaceAll('Both edges must be multiples of 16 and at most 3840 pixels.','Both edges must be multiples of 16 and at most 3840px.'),'gpt-image-2','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [generate.replaceAll('resolutions above `2560x1440` are experimental.','larger resolutions are experimental.'),'gpt-image-2.5-flare','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [generate.replaceAll('a standard size such as `1024x1024`, `1536x1024` or `1024x1536`','a standard size such as `1024x1024` or `1536x1024`'),'gpt-image-2','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [generate.replace('    - `"gpt-image-2.5-flare"`\n',''),'gpt-image-2.5-flare','METADATA_IDENTITY_INVALID'],
+ ]){
+  assert.notEqual(body,id.endsWith('-edit')?edit:generate)
+  assert.throws(()=>parse(body,id),error=>error.code===code,id+' '+code)
+ }
+ // The page names the model families that accept xhigh and max; a narrower sentence narrows the values.
+ const narrowed=generate.replace('GPT Image 2.6 and 2.5 Sunburst and Flare also support','GPT Image 2.5 Sunburst and Flare also support')
+ assert.deepEqual(parse(narrowed,'gpt-image-2.6-flare-generate').fields.quality,['low','medium','high','auto'])
+ assert.deepEqual(parse(narrowed,'gpt-image-2.5-flare').fields.quality,['low','medium','high','xhigh','max','auto'])
+ assert.equal(parse(edit.replace('`maxItems: 16`','`maxItems: 32`'),'gpt-image-2.6-sunburst-edit').fields.referenceImages,'最多 32 张')
+})
+
+test('Volcengine pricing and Seedance 2.5 spec parse the 2026-12-18 layout',async()=>{
+ const pricing=await fixture('volc-pricing-2026-12-18.md'),previous=await fixture('volc-pricing-2026-11-19.md'),spec=await fixture('seedance25-2026-12-18.md')
+ const parse=(body,id)=>normalizeOfficialDocument(body,'volcengine',id)
+ for(const version of ['2.5','2.0'])assert.deepEqual(parse(pricing,'doubao-seedance-'+version+'-pricing').fields,parse(previous,'doubao-seedance-'+version+'-pricing').fields)
+ const five5=parse(pricing,'doubao-seedream-5-5-pricing').fields
+ assert.equal(five5.imageInputPrice,'¥0.05 / 张')
+ assert.equal(five5.referencePrice,'总像素 ≤ 2.61M：¥0.13 / 张；2.61M–4.63M（不含下限）：¥0.23 / 张；4.63M–8.30M（不含下限）：¥0.52 / 张')
+ assert.deepEqual(parse(pricing,'doubao-seedream-5-0-pro-pricing').fields,parse(previous,'doubao-seedream-5-0-pro-pricing').fields)
+ for(const [body,id,code] of [
+  [pricing.replace('#### 计费单价\n\n|模型 |输出视频分辨率','#### 单价\n\n|模型 |输出视频分辨率'),'doubao-seedance-2.5-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [pricing.replace('|<br>70.00<br> |<br>42.00<br> |','|<br>70.00<br> |<br>unknown<br> |'),'doubao-seedance-2.5-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [pricing.replace('4.63M < P ≤ 8.30M：0.52','4.83M < P ≤ 8.30M：0.52'),'doubao-seedream-5-5-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [pricing.replace('2.61M < P ≤ 4.63M：0.23','2.61M < P ≤ 4.83M：0.23'),'doubao-seedream-5-5-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [pricing.replace('首张免费<br><br>第 2 张起：0.02','首张免费<br><br>第 2 张起：免费'),'doubao-seedream-5-0-pro-pricing','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [pricing.replace('|Doubao\\-Seedream\\-5.5 |','|Doubao\\-Seedream\\-5.5\\-pro |'),'doubao-seedream-5-5-pricing','METADATA_IDENTITY_INVALID'],
+ ]){
+  assert.notEqual(body,pricing)
+  assert.throws(()=>parse(body,id),error=>error.code===code,id+' '+code)
+ }
+ // The 2.5 capability table moved the model IDs into a row and relabelled the output rows; the 2.0 page keeps the earlier table.
+ const before=parse(await fixture('seedance25.md'),'doubao-seedance-2-5-260628')
+ assert.deepEqual(parse(spec,'doubao-seedance-2-5-260628').fields,before.fields)
+ assert.deepEqual(parse(await fixture('seedance20.md'),'doubao-seedance-2-0-260128').fields,parse((await fixture('seedance20.md')).replaceAll('◉','✓'),'doubao-seedance-2-0-260128').fields)
+ assert.deepEqual(parse(spec.replaceAll('◉','●'),'doubao-seedance-2-5-260628').fields,before.fields)
+ for(const [body,id,code] of [
+  [spec.replace('|**模型 ID** |doubao\\-seedance\\-2\\-5\\-260628 |','|**模型 ID** |doubao\\-seedance\\-2\\-5\\-flash\\-261115 |'),'doubao-seedance-2-5-260628','METADATA_IDENTITY_INVALID'],
+  [spec.replace(/(\|\[原生多语言视频\][^\n]*?\|)◉/,'$1—'),'doubao-seedance-2-5-260628','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [spec.replace('Seedance\\-2.5 系列原生支持多种语言的提示词输入和有声视频生成','Seedance\\-2.5 系列原生支持多种语言的提示词输入'),'doubao-seedance-2-5-260628','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [spec.replace(/(\|\[首帧生视频\][^\n]*?\|)◉/,'$1—'),'doubao-seedance-2-5-260628','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [spec.replace('[时长](https://docs.volcengine.com/docs/82379/2607688#2.5_duration)','[时长范围](https://docs.volcengine.com/docs/82379/2607688#2.5_duration)'),'doubao-seedance-2-5-260628','METADATA_DOCUMENT_SCHEMA_CHANGED'],
+ ]){
+  assert.notEqual(body,spec)
+  assert.throws(()=>parse(body,id),error=>error.code===code,id+' '+code)
+ }
+ assert.deepEqual(parse(spec.replace('|mp4<br><br>mov |mp4<br><br>mov |','|mp4 |mp4 |'),'doubao-seedance-2-5-260628').fields.outputFormat,['mp4'])
+ assert.equal(parse(spec.replace('4~30 秒；<br><br>\\-1','4~15 秒；<br><br>\\-1'),'doubao-seedance-2-5-260628').fields.duration,'4 – 15 秒')
+ assert.equal(parse(spec.replace('30 张图','20 张图'),'doubao-seedance-2-5-260628').fields.referenceImages,'全模态参考最多 20 张；首帧 1 张、首尾帧 2 张')
+})
+
+test('MiniMax H3 Max pricing reads the added 1080P tier and keeps the two-tier table',async()=>{
+ const document=await fixture('minimax-pricing-2026-12-18.md')
+ const parse=raw=>normalizeOfficialDocument(raw,'minimax','MiniMax-H3-Max-pricing')
+ const result=parse(document)
+ assert.equal(result.fields.videoOutputPrice,'1080P：US$0.16 / 秒；768P：US$0.08 / 秒；480P：US$0.05 / 秒')
+ assert.equal(result.fields.inputPrice,'1080P 视频：US$0.143 / 秒；768P 视频：US$0.143 / 秒；480P 视频：US$0.0553 / 秒')
+ assert.equal(result.fields.imageInputPrice,'每任务前 2 张免费；额外每张 US$0.074')
+ assert.equal(result.fields.billingBasis,'MiniMax 标准 API · 美元')
+ assert.match(result.sourceNote,/AA 此模型由 Fal 提供/)
+ assert.equal(parse(await fixture('minimax-pricing-2026-11-24.md')).fields.videoOutputPrice,'768P：US$0.08 / 秒；480P：US$0.05 / 秒')
+ for(const [before,after] of [
+  ['<td rowSpan="3">**MiniMax-H3-Max**\\','<td rowSpan="2">**MiniMax-H3-Max**\\'],
+  ['<td>1080P</td>','<td>2K</td>'],
+  ['<td rowSpan="3">\\$0.074\\','<td rowSpan="2">\\$0.074\\'],
+  ['<td>1080P</td>\n      <td>All</td>','<td>1080P</td>\n      <td>t2v</td>'],
+  ['first 2 free','first unknown free'],
+ ]){
+  const changed=document.replace(before,after)
+  assert.notEqual(changed,document)
+  assert.throws(()=>parse(changed),/METADATA_DOCUMENT_SCHEMA_CHANGED/)
+ }
+})
+
+test('OpenAI, Volcengine and MiniMax metadata collection reads every registry source from the 2026-12-18 pages',async()=>{
+ const registry=JSON.parse(await readFile(new URL('../scripts/config/media-metadata-registry.json',import.meta.url),'utf8'))
+ const pages={
+  'https://developers.openai.com/api/reference/resources/images/methods/generate.md':await fixture('openai-generate-2026-12-18.md'),
+  'https://developers.openai.com/api/reference/resources/images/methods/edit.md':await fixture('openai-edit-2026-12-18.md'),
+  'https://developers.openai.com/api/docs/guides/image-generation.md':await fixture('openai-guide.md'),
+  'https://developers.openai.com/api/docs/pricing.md':await fixture('openai-pricing.md'),
+  'https://docs.volcengine.com/docs/zh/ark/seedance-2-5.md':await fixture('seedance25-2026-12-18.md'),
+  'https://docs.volcengine.com/docs/zh/ark/seedance-2-0.md':await fixture('seedance20.md'),
+  'https://docs.volcengine.com/docs/zh/ark/image-generation-api.md':await fixture('volc-images.md'),
+  'https://docs.volcengine.com/docs/zh/ark/model-pricing.md':await fixture('volc-pricing-2026-12-18.md'),
+  'https://platform.minimax.io/docs/api-reference/video-generation-v2-create.md':await fixture('minimax-video.md'),
+  'https://platform.minimax.io/docs/api-reference/image-generation-h3-edits.md':await fixture('minimax-edits.md'),
+  'https://platform.minimax.io/docs/pricing/overview.md':await fixture('minimax-pricing-2026-12-18.md'),
+ }
+ const models=registry.models.map(m=>({...m,sources:m.sources.filter(s=>['openai','volcengine','minimax'].includes(s.source))})).filter(m=>m.sources.length)
+ const targets=models.flatMap(m=>m.targets),media={boards:[...new Set(targets.flatMap(t=>t.boards))].map(id=>({id,rows:targets.filter(t=>t.boards.includes(id)).map(t=>({id:t.id,name:t.name,provider:t.provider}))}))}
+ const result=await collectMediaMetadata({registry:{...registry,models},media,fetcher:async url=>{
+  assert.ok(Object.hasOwn(pages,url),url)
+  return new Response(pages[url],{headers:{'Content-Type':'text/markdown'}})
+ }})
+ assert.deepEqual(result.errors,[])
+ assert.equal(result.documentRecords.length,models.reduce((sum,m)=>sum+m.sources.length,0))
+ assert.ok(result.documentRecords.every(r=>r.status==='ok'))
+ for(const key of [
+  'official-openai-gpt-image-2-5-sunburst:openai:gpt-image-2.5-sunburst','official-openai-gpt-image-2-5-flare:openai:gpt-image-2.5-flare','official-openai-gpt-image-2:openai:gpt-image-2',
+  'official-gpt-image-2.6-sunburst-generate:openai:gpt-image-2.6-sunburst-generate','official-gpt-image-2.6-flare-generate:openai:gpt-image-2.6-flare-generate',
+  'official-openai-gpt-image-2-6-sunburst-edit:openai:gpt-image-2.6-sunburst-edit','official-openai-gpt-image-2-6-flare-edit:openai:gpt-image-2.6-flare-edit',
+  'official-openai-gpt-image-2-5-sunburst-edit:openai:gpt-image-2.5-sunburst-edit','official-openai-gpt-image-2-5-flare-edit:openai:gpt-image-2.5-flare-edit','official-openai-gpt-image-2-edit:openai:gpt-image-2-edit',
+  'official-volcengine-doubao-seedance-2-5-260628:volcengine:doubao-seedance-2-5-260628',
+  'pricing-volcengine-doubao-seedream-5-5-pricing:volcengine:doubao-seedream-5-5-pricing','pricing-volcengine-doubao-seedream-5-0-pro-pricing:volcengine:doubao-seedream-5-0-pro-pricing',
+  'pricing-volcengine-doubao-seedance-2.5-pricing:volcengine:doubao-seedance-2.5-pricing','pricing-volcengine-doubao-seedance-2.0-pricing:volcengine:doubao-seedance-2.0-pricing',
+  'pricing-minimax-MiniMax-H3-Max-pricing:minimax:MiniMax-H3-Max-pricing',
+ ])assert.equal(result.documentRecords.find(r=>r.key===key)?.status,'ok',key)
+})
