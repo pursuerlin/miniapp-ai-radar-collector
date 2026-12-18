@@ -122,7 +122,10 @@ export async function collectMediaMetadata({registry,media,previous,fetcher=fetc
     if(remaining()<=0)throw fail('METADATA_TIME_BUDGET')
     // xAI moved its docs. Fetch the exact new official path and keep the
     // published attribution URL readable by existing snapshot validators.
+    // Volcengine merged its Seedance 2.5 page into the 2.6 page on 2026-12-18 and the old path
+    // now returns 404; the published URL stays until the app's copy of the validator moves too.
     const url=source.source==='xai'?base.url.replace('https://docs.x.ai/','https://docs.grok.com/'):
+     source.source==='volcengine'&&source.id==='doubao-seedance-2-5-260628'?base.url.replace('/seedance-2-5.md','/seedance-2-5-and-2-6.md'):
      isDocumentSource(source.source)?base.url:source.source==='bfl'?'https://api.bfl.ai/openapi.json':source.source==='huggingface'?'https://huggingface.co/api/models/'+source.id+'/revision/'+source.revision:'https://api.fal.ai/v1/models?'+new URLSearchParams({endpoint_id:source.id,expand:'openapi-3.0'})
     if(!responses.has(url))responses.set(url,(async()=>{
      if((failures.get(source.source)||0)>=3)throw fail('METADATA_SOURCE_UNAVAILABLE')

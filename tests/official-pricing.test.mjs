@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {normalizeOfficialDocument} from '../scripts/media-official-documents.mjs'
 import {collectMediaMetadata} from '../scripts/collect-media-metadata.mjs'
+import {officialSourceSpec} from '../src/domain/media-official-sources.mjs'
 const fixture=name=>readFile(new URL('./fixtures/media-official/'+name,import.meta.url),'utf8')
 
 test('Wan pricing accepts both reviewed headers and explains combined input/output billing',async()=>{
@@ -262,6 +263,44 @@ test('Volcengine pricing and Seedance 2.5 spec parse the 2026-12-18 layout',asyn
  assert.equal(parse(spec.replace('30 张图','20 张图'),'doubao-seedance-2-5-260628').fields.referenceImages,'全模态参考最多 20 张；首帧 1 张、首尾帧 2 张')
 })
 
+test('Seedance 2.5 reads its merged 2.6 page from the 2.5 column only',async()=>{
+ const merged=await fixture('seedance25-26-2026-12-19.md')
+ const parse=body=>normalizeOfficialDocument(body,'volcengine','doubao-seedance-2-5-260628')
+ const before=parse(await fixture('seedance25.md'))
+ const {fields,fieldEvidence}=parse(merged)
+ assert.deepEqual(fields,before.fields)
+ assert.match(fieldEvidence.nativeAudio,/Seedance-2\.6 和 Seedance-2\.5 系列均支持多语言提示词输入和有声视频生成/)
+ assert.match(fieldEvidence.constraints,/Seedance-2\.6 和 Seedance-2\.5 输出的 1080p、4K 视频均采用 10bit 位深与 H\.265\/HEVC 编码/)
+ // The merged page is fetched from its new path while the published attribution URL stays the reviewed one.
+ assert.equal(officialSourceSpec('volcengine','doubao-seedance-2-5-260628').url,'https://docs.volcengine.com/docs/zh/ark/seedance-2-5.md')
+ assert.equal(officialSourceSpec('volcengine','doubao-seedance-2-0-260128').url,'https://docs.volcengine.com/docs/zh/ark/seedance-2-0.md')
+ // Edit one table row in place so that only that row of the capability table changes.
+ const inRow=(name,from,to)=>{const lines=merged.split('\n'),i=lines.findIndex(l=>l.startsWith('|')&&l.includes(name));assert.ok(i>=0,name);const changed=lines[i].replace(from,to);assert.notEqual(changed,lines[i],name+' '+from);lines[i]=changed;return lines.join('\n')}
+ // The neighbouring 2.6 and 2.5-flash columns never leak into the 2.5 record.
+ assert.deepEqual(parse(inRow('[分辨率](','|720p（8bit 位深）<br><br>1080p（10bit 位深）<br><br>4K（10bit 位深） |480p','|8K |480p')).fields,before.fields)
+ assert.deepEqual(parse(inRow('**参考素材数量上限**','|20<br><br>10 张图','|20<br><br>9 张图')).fields,before.fields)
+ // The 2.5 column itself is the one that is read.
+ assert.equal(parse(inRow('**参考素材数量上限**','|50<br><br>30 张图<br><br>10 个视频<br><br>10 个音频 |50<br><br>30 张图','|50<br><br>30 张图<br><br>10 个视频<br><br>10 个音频 |50<br><br>31 张图')).fields.referenceImages,'全模态参考最多 31 张；首帧 1 张、首尾帧 2 张')
+ for(const [body,code] of [
+  [inRow('**模型 ID**','|doubao\\-seedance\\-2\\-5\\-260628 |','|doubao\\-seedance\\-2\\-6\\-261215 |'),'METADATA_IDENTITY_INVALID'],
+  [inRow('|模型 / 能力 |','|[Seedance-2.5](','|[Seedance-2.6]('),'METADATA_IDENTITY_INVALID'],
+  [merged+'\n|模型 / 能力 |[Seedance-2.5](https://ark.volcengine.com/region:cn-beijing/model/detail?Id=doubao-seedance-2-5&projectName=default) |\n|---|---|\n|**模型 ID** |doubao\\-seedance\\-2\\-5\\-260628 |\n','METADATA_IDENTITY_INVALID'],
+  [inRow('[时长](',' |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |',' |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [merged.replace('**Seedance\\-2.6 和 Seedance\\-2.5 输出的 1080p、4K 视频均采用 10bit 位深与 H.265/HEVC 编码**','**Seedance\\-2.6 输出的 1080p、4K 视频均采用 10bit 位深与 H.265/HEVC 编码**'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [merged.replace('Seedance\\-2.6 和 Seedance\\-2.5 系列均支持多语言提示词输入和有声视频生成','Seedance\\-2.6 系列支持多语言提示词输入和有声视频生成'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+ ])assert.throws(()=>parse(body),error=>error.code===code,code)
+ // Collection fetches the merged page from its new path and keeps the published URL.
+ const target={id:'57913d03-a959-4752-8027-8991612448ed',name:'Dreamina Seedance 2.5',provider:'ByteDance Seed',boards:['text-to-video']}
+ const registry={schemaVersion:1,revision:1,models:[{id:'official-volcengine-doubao-seedance-2-5-260628',reviewedAt:'2026-11-18T06:46:34.565Z',targets:[target],sources:[{source:'volcengine',id:'doubao-seedance-2-5-260628',scope:'endpoint'}]}]}
+ const collected=await collectMediaMetadata({registry,media:{boards:[{id:'text-to-video',rows:[target]}]},fetcher:async url=>{
+  assert.equal(url,'https://docs.volcengine.com/docs/zh/ark/seedance-2-5-and-2-6.md')
+  return new Response(merged,{headers:{'Content-Type':'text/markdown'}})
+ }})
+ assert.deepEqual(collected.errors,[])
+ assert.equal(collected.documentRecords[0].url,'https://docs.volcengine.com/docs/zh/ark/seedance-2-5.md')
+ assert.deepEqual(collected.documentRecords[0].fields,before.fields)
+})
+
 test('MiniMax H3 Max pricing reads the added 1080P tier and keeps the two-tier table',async()=>{
  const document=await fixture('minimax-pricing-2026-12-18.md')
  const parse=raw=>normalizeOfficialDocument(raw,'minimax','MiniMax-H3-Max-pricing')
@@ -292,7 +331,7 @@ test('OpenAI, Volcengine and MiniMax metadata collection reads every registry so
   'https://developers.openai.com/api/reference/resources/images/methods/edit.md':await fixture('openai-edit-2026-12-18.md'),
   'https://developers.openai.com/api/docs/guides/image-generation.md':await fixture('openai-guide.md'),
   'https://developers.openai.com/api/docs/pricing.md':await fixture('openai-pricing.md'),
-  'https://docs.volcengine.com/docs/zh/ark/seedance-2-5.md':await fixture('seedance25-2026-12-18.md'),
+  'https://docs.volcengine.com/docs/zh/ark/seedance-2-5-and-2-6.md':await fixture('seedance25-26-2026-12-19.md'),
   'https://docs.volcengine.com/docs/zh/ark/seedance-2-0.md':await fixture('seedance20.md'),
   'https://docs.volcengine.com/docs/zh/ark/image-generation-api.md':await fixture('volc-images.md'),
   'https://docs.volcengine.com/docs/zh/ark/model-pricing.md':await fixture('volc-pricing-2026-12-18.md'),

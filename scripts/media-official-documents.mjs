@@ -292,16 +292,19 @@ export function normalizeOfficialDocument(raw,source,id){
   const doc=raw.replaceAll('\\-','-')
   if(id.includes('seedance')){
    // The 2.5 page (2026-12-18) moved the model IDs from a "Model ID" header row into a "模型 ID" row and
-   // relabelled its output rows; the 2.0 page still serves the earlier table. Read either table as one block
-   // so that a row can never be taken from another table on the page.
-   const lines=doc.split('\n'),header=lines.findIndex(l=>/^\|\s*(?:\*\*)?(?:Model ID|模型 ID)(?:\*\*)?\s*\|/.test(l))
-   if(header<0)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
-   let from=header,to=header
-   while(from>0&&lines[from-1].startsWith('|'))from--
-   while(to<lines.length-1&&lines[to+1].startsWith('|'))to++
-   const table=lines.slice(from,to+1),column=table[header-from].split('|').map(x=>x.trim()).indexOf(id)
-   if(column<2)fail('METADATA_IDENTITY_INVALID')
-   function row(...names){const line=table.find(l=>names.some(name=>l.includes(name)));if(!line)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const value=line.split('|')[column]?.trim();if(!value)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');return {line,value}}
+   // relabelled its output rows; the 2.0 page still serves the earlier table. On 2026-12-18 the 2.5 page was
+   // merged into a 2.6 + 2.5 page whose table lists the editions side by side. Read one table as a single block,
+   // and only the table and column that carry this model ID, so that a neighbouring edition can never supply a value.
+   const lines=doc.split('\n'),idRow=/^\|\s*(?:\*\*)?(?:Model ID|模型 ID)(?:\*\*)?\s*\|/,headers=lines.map((l,i)=>idRow.test(l)?i:-1).filter(i=>i>=0)
+   if(!headers.length)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+   const tables=headers.map(header=>{let from=header,to=header;while(from>0&&lines[from-1].startsWith('|'))from--;while(to<lines.length-1&&lines[to+1].startsWith('|'))to++;return lines.slice(from,to+1)})
+   const owning=tables.filter(t=>t.some(l=>idRow.test(l)&&l.split('|').map(x=>x.trim()).includes(id)))
+   if(owning.length!==1)fail('METADATA_IDENTITY_INVALID')
+   const table=owning[0],header=table.findIndex(l=>idRow.test(l)),headerCells=table[header].split('|').map(x=>x.trim()),column=headerCells.indexOf(id)
+   // The column label above the IDs must name this model's own edition (for example Seedance-2.5, not 2.6 or 2.5-flash).
+   const edition=match(/^doubao-(seedance-\d+-\d+)-\d{6}$/,id)[1],label=table[0].split('|')[column]?.trim(),labelText=(label?.match(/\[([^\]]+)\]/)||[])[1]||''
+   if(column<2||!header||labelText.replace(/[\s.-]+/g,'-').toLowerCase()!==edition)fail('METADATA_IDENTITY_INVALID')
+   function row(...names){const line=table.find(l=>names.some(name=>l.includes(name)));if(!line)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const cells=line.split('|');if(cells.length!==headerCells.length)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');const value=cells[column].trim();if(!value)fail('METADATA_DOCUMENT_SCHEMA_CHANGED');return {line,value}}
    const cell=(...names)=>row(...names).value
    const resolution=cell('输出分辨率','[分辨率]('),dimensions=[...resolution.matchAll(/\b(480p|720p|1080p|4K)\b/g)].map(m=>m[1]);put('dimensions',dimensions,resolution)
    const ratio=cell('输出宽高比','[宽高比](');put('aspectRatio',[...ratio.matchAll(/\b\d+:\d+\b/g)].map(m=>m[0]),ratio)
@@ -309,13 +312,14 @@ export function normalizeOfficialDocument(raw,source,id){
    const audio=row('[生成有声视频]','[原生多语言视频]('),multilingual=audio.line.includes('[原生多语言视频](')
    if(!['✓','●','◉'].includes(audio.value))fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
    // The 2.5 table replaced its audio row with native multilingual video; audio generation is stated in prose.
-   const audioNote=multilingual?match(/Seedance-2\.5 系列原生支持多种语言的提示词输入和有声视频生成/,doc)[0]:''
+   // The merged page words it for both series; either sentence is accepted only because it names Seedance-2.5 itself.
+   const audioNote=multilingual?match(/Seedance-2\.5 系列原生支持多种语言的提示词输入和有声视频生成|Seedance-2\.6 和 Seedance-2\.5 系列均支持多语言提示词输入和有声视频生成/,doc)[0]:''
    put('nativeAudio',true,(multilingual?'原生多语言视频':'生成有声视频')+'：'+audio.value+(audioNote?'；'+audioNote:'')+'；Model ID：'+id)
    const input=cell(id.includes('2-5')?'首帧生视频':'图生视频-首帧');if(!['✓','●','◉'].includes(input))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');put('imageInput',true,'首帧生视频：'+input+'；Model ID：'+id)
    const format=cell('输出视频格式','[视频格式](');put('outputFormat',format.split(/,|<br\s*\/?>/).map(x=>x.trim()).filter(Boolean),format)
    if(id.includes('2-5')){
     const refs=cell('参考素材数量上限'),count=match(/(\d+)\s*张图/,refs);put('referenceImages',`全模态参考最多 ${count[1]} 张；首帧 1 张、首尾帧 2 张`,refs)
-    put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance[ -]2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/,doc)[0])
+    put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance[ -]2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*|\*\*Seedance-2\.6 和 Seedance-2\.5 输出的 1080p、4K 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/,doc)[0])
    }else put('constraints','4K 使用 H.265/HEVC 10bit 编码，部分播放器或浏览器可能无法直接播放。',match(/4K 视频采用 H\.265\/HEVC 编码格式输出，部分播放器或浏览器可能无法直接播放/,doc)[0])
    sourceNote='所列为火山方舟对应系列与日期版本的接口规格；AA 未披露是否采用同一服务端修订，不能将官方可选配置当作榜单评测配置。'
   }else{
