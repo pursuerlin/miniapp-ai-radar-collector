@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
+import {execFile} from 'node:child_process'
+import {access,chmod,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {promisify} from 'node:util'
+import {pathToFileURL} from 'node:url'
 import {parse} from 'yaml'
 import {parseEvidenceIndex,parseEvidenceDetail,collectModelEvidence} from '../scripts/collect-model-evidence.mjs'
 import {validModelEvidence} from '../src/domain/model-evidence.mjs'
@@ -32,6 +35,7 @@ const newer=new Date(Date.parse(current.provenance.sourceUpdatedAt)+DAY).toISOSt
 const indexFields=['id','name','provider','url','score','rank','rankingNote','releaseDate','priceSummary','sourceUpdatedAt']
 const detailFields=['categories','categoryRanks','evaluations','prices','context','openWeight']
 const SHA='12cce66db91ef0c21bae8abb0a86500b7aafdbc0'
+const git=promisify(execFile)
 
 test('verified details from an older snapshot return as stale while the leaderboard stays current',()=>{
  const {data,restored,skipped}=restoreEvidenceDetails(current,snapshot)
@@ -117,6 +121,104 @@ test('the file restore writes only what it restored, and an empty input reads an
 test('a revision is only ever a full object name',async()=>{
  for(const revision of ['12cce66db9','main','--upload-pack=touch /tmp/pwned','12cce66db91ef0c21bae8abb0a86500b7aafdbc0;id',undefined,null,42])
   await assert.rejects(readEvidenceSnapshot(revision),/REVISION_INVALID/)
+})
+
+// A published state as the workflow leaves it: a shallow checkout of the data
+// repository whose origin is one commit ahead of the snapshot, with the
+// credentials actions/checkout wrote into its local config.
+const sshCommand='/usr/bin/ssh -i "$RUNNER_TEMP/deploy-key" -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/deploy-key_known_hosts"'
+const tokenHeader='AUTHORIZATION: basic c2VjcmV0'
+const publishedSite=async root=>{
+ const origin=join(root,'origin.git'),work=join(root,'work'),site=join(root,'site')
+ await git('git',['init','--bare','--quiet',origin])
+ await git('git',['-C',origin,'config','uploadpack.allowAnySHA1InWant','true'])
+ await git('git',['init','--quiet',work])
+ await mkdir(join(work,'public/radar'),{recursive:true})
+ const commit=async text=>{
+  await writeFile(join(work,'public/radar/model-evidence.json'),text+'\n')
+  await git('git',['-C',work,'add','-A'])
+  await git('git',['-C',work,'-c','user.name=Test','-c','user.email=test@example.invalid','commit','--quiet','-m',text])
+  return (await git('git',['-C',work,'rev-parse','HEAD'])).stdout.trim()
+ }
+ const snapshot=await commit('{"generation":"snapshot"}')
+ await commit('{"generation":"published"}')
+ await git('git',['-C',work,'push','--quiet',origin,'HEAD:refs/heads/master'])
+ await git('git',['clone','--quiet','--depth=1',pathToFileURL(origin).href,site])
+ await git('git',['-C',site,'config','--local','core.sshCommand',sshCommand])
+ await git('git',['-C',site,'config','--local','http.https://github.com/.extraheader',tokenHeader])
+ return {site,origin,snapshot}
+}
+// A stand-in for git that records every command line before running the real one.
+const recordingGit=async(root,{failFetch}={})=>{
+ const bin=join(root,'bin'),log=join(root,'git-calls.log'),real=(await git('which',['git'])).stdout.trim()
+ await mkdir(bin)
+ const script=[
+  '#!/usr/bin/env node',
+  "const {appendFileSync}=require('node:fs');const {spawnSync}=require('node:child_process')",
+  'const args=process.argv.slice(2)',
+  "appendFileSync(process.env.GIT_SHIM_LOG,JSON.stringify(args)+'\\n')",
+  ...(failFetch?[`if(args.includes('fetch')){process.stderr.write(${JSON.stringify(failFetch)});process.exit(128)}`]:[]),
+  "const run=spawnSync(process.env.GIT_REAL,args,{stdio:'inherit'})",
+  'process.exit(run.status??1)',
+ ].join('\n')+'\n'
+ await writeFile(join(bin,'git'),script);await chmod(join(bin,'git'),0o755)
+ return {log,env:{...process.env,PATH:bin+':'+process.env.PATH,GIT_SHIM_LOG:log,GIT_REAL:real}}
+}
+const withEnv=async(env,run)=>{const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);try{return await run()}finally{for(const [k,v] of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v}}}
+const missing=path=>access(path).then(()=>false,()=>true)
+
+test('the snapshot is read through a throwaway repository that borrows the checkout credentials',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'evidence-snapshot-'))
+ try{
+  const {site,snapshot}=await publishedSite(root)
+  const head=(await git('git',['-C',site,'rev-parse','HEAD'])).stdout.trim()
+  const objects=(await git('git',['-C',site,'count-objects','-v'])).stdout
+  assert.equal((await git('git',['-C',site,'rev-parse','--is-shallow-repository'])).stdout.trim(),'true')
+  const shim=await recordingGit(root)
+  const value=await withEnv(shim.env,()=>readEvidenceSnapshot(snapshot,{site}))
+  assert.deepEqual(value,{generation:'snapshot'})
+  const calls=(await readFile(shim.log,'utf8')).trim().split('\n').map(line=>JSON.parse(line))
+  const fetch=calls.filter(args=>args.includes('fetch'))
+  assert.equal(fetch.length,1)
+  // The checkout's deploy key and token are passed to the fetch, not left behind.
+  const [args]=fetch,passed=args.filter((arg,i)=>args[i-1]==='-c')
+  assert.ok(passed.some(arg=>arg.toLowerCase()==='core.sshcommand='+sshCommand.toLowerCase()),JSON.stringify(passed))
+  assert.ok(passed.includes('http.https://github.com/.extraheader='+tokenHeader),JSON.stringify(passed))
+  // The fetch runs in the throwaway repository, which is removed afterwards.
+  const store=args[args.indexOf('-C')+1]
+  assert.notEqual(store,site);assert.ok(await missing(store))
+  // The shallow checkout is untouched: same head, still shallow, no historical commit.
+  assert.equal((await git('git',['-C',site,'rev-parse','HEAD'])).stdout.trim(),head)
+  assert.equal((await git('git',['-C',site,'rev-parse','--is-shallow-repository'])).stdout.trim(),'true')
+  assert.equal((await git('git',['-C',site,'count-objects','-v'])).stdout,objects)
+  await assert.rejects(git('git',['-C',site,'cat-file','-e',snapshot+'^{commit}']))
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('a failed fetch reports what git said, with credentials masked',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'evidence-snapshot-'))
+ try{
+  const {site,snapshot}=await publishedSite(root)
+  // What git prints when the key is refused or the revision is not served.
+  const failure="git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\nfatal: unable to access 'https://x-access-token:supersecret@example.invalid/repo.git/': The requested URL returned error: 403\nremote: Authorization: basic c2VjcmV0\n"
+  const shim=await recordingGit(root,{failFetch:failure})
+  const error=await withEnv(shim.env,()=>readEvidenceSnapshot(snapshot,{site}).then(()=>null,error=>error))
+  assert.ok(error instanceof Error)
+  assert.match(error.message,/^EVIDENCE_RESTORE_REVISION_UNAVAILABLE/)
+  assert.match(error.message,/Permission denied \(publickey\)/)
+  assert.match(error.message,/The requested URL returned error: 403/)
+  assert.match(error.message,/<redacted>@example\.invalid/)
+  assert.doesNotMatch(error.message,/supersecret|c2VjcmV0/)
+  // The real git, no shim: a remote that is not there still explains itself.
+  const gone=join(root,'no-such-repo')
+  await git('git',['-C',site,'remote','set-url','origin',gone])
+  await assert.rejects(readEvidenceSnapshot(snapshot,{site}),error=>{
+   assert.match(error.message,/^EVIDENCE_RESTORE_REVISION_UNAVAILABLE/)
+   assert.ok(error.message.includes(gone),error.message)
+   assert.ok(error.message.trim().length>'EVIDENCE_RESTORE_REVISION_UNAVAILABLE'.length)
+   return true
+  })
+ }finally{await rm(root,{recursive:true,force:true})}
 })
 
 test('a restored file is retained on the next failed check and replaced by the next verified one',async()=>{
