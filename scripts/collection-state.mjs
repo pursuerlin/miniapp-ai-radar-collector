@@ -1,5 +1,6 @@
 import {COLLECTION_TASKS} from './collection-profiles.mjs'
 import {metadataRecords} from '../src/domain/media-metadata.mjs'
+import {evidenceDetailStates} from '../src/domain/model-evidence.mjs'
 
 export const SOURCE_LABELS={catalog:'模型目录与用量',intelligence:'AI 资讯',aa:'Artificial Analysis',livebench:'LiveBench',media:'生图与视频质量榜',research:'AIHOT 模型评测'}
 export const SOURCE_MAX_AGE_HOURS={catalog:10,intelligence:2,aa:14,livebench:14,media:6,research:4}
@@ -28,7 +29,13 @@ export function previousSourceState(manifest,id){
  return source?{...source,lastSuccessAt:source.collectedAt,consecutiveFailures:source.status==='stale'?1:0}:null
 }
 export function sourceQuality(id,payload,previous){
- if(id==='research')return {records:payload?.models?.length||0,details:payload?.models?.filter(r=>r.detailStatus==='ok').length||0,errors:payload?.errors?.length||0}
+ if(id==='research'){
+  const states=evidenceDetailStates(payload)
+  // details counts only this generation's verified details, so retained details
+  // never make a degraded source look complete.
+  return {records:payload?.models?.length||0,details:payload?.models?.filter(r=>r.detailStatus==='ok').length||0,errors:payload?.errors?.length||0,
+   ...Object.fromEntries(Object.entries(states).flatMap(([state,ids])=>[[state,ids.length],[state+'Models',ids]]))}
+ }
  if(id==='media'){
   const staleBoards=payload?.boards?.filter(b=>b.status==='stale').length||0,metadataErrors=payload?.metadata?.errors?.length||0,publicBenchmarkErrors=[...(payload?.publicBenchmarks?.sources||[]),...(payload?.publicBenchmarks?.editions||[])].filter(s=>s.status!=='ok').length
   return {boards:payload?.boards?.length||0,records:payload?.boards?.reduce((n,b)=>n+b.rows.length,0)||0,staleBoards,metadataRecords:metadataRecords(payload?.metadata).length,metadataErrors,publicBenchmarkErrors,partial:!!(staleBoards||metadataErrors||publicBenchmarkErrors),errorCode:payload?.metadata?.errors?.[0]?.code,retryAfterAt:payload?.metadata?.errors?.map(e=>e.retryAfterAt).filter(Boolean).sort().at(-1)}

@@ -63,6 +63,15 @@ export function editorialSyncDetail(error) {
 
 export async function runEditorialSync(){throw Error('EDITORIAL_SYNC_PRIVATE')}
 
+// Any recorded error keeps the source degraded, including when the affected models
+// kept their last verified details.
+export function researchTask(research){
+ const errorCode=research.errors[0]?.code||'EVIDENCE_PARTIAL'
+ const lastError=errorCode==='EVIDENCE_HTTP_567'?'评测源暂不可用，保留上次校验的数据':'部分评测明细尚未核实，保留各条来源时间'
+ return {status:research.status==='ok'?'ok':'stale',checkedAt:research.checkedAt,collectedAt:research.collectedAt,
+  ...(research.status==='ok'?{}:{errorCode,lastError,retryAfterAt:research.retryAfterAt})}
+}
+
 // Collect into isolation first. No public or bundled file changes until every
 // dataset (new or retained) and the final combined payload pass validation.
 export async function refreshAll({root=project,runner=command,now=new Date().toISOString(),profile='all',taskIds,trigger='local',editorialSync=runEditorialSync}={}){
@@ -156,10 +165,7 @@ export async function refreshAll({root=project,runner=command,now=new Date().toI
     await runner('collect-model-evidence.mjs',stage)
     research=await read(join(stage,'src/data/model-evidence.json'))
     if(!validModelEvidence(research))throw Error('invalid research')
-    const errorCode=research.errors[0]?.code||'EVIDENCE_PARTIAL'
-    const lastError=errorCode==='EVIDENCE_HTTP_567'?'评测源暂不可用，保留上次校验的数据':'部分评测明细尚未核实，保留各条来源时间'
-    tasks.research={status:research.status==='ok'?'ok':'stale',checkedAt:research.checkedAt,collectedAt:research.collectedAt,
-     ...(research.status==='ok'?{}:{errorCode,lastError,retryAfterAt:research.retryAfterAt})}
+    tasks.research=researchTask(research)
    }
    catch(error){console.warn('EVIDENCE_COLLECTION_FAILED; independent sources retained');if(validModelEvidence(research)){research={...research,checkedAt:new Date().toISOString(),status:'stale',errors:[{key:'aihot',code:'EVIDENCE_COLLECTION_FAILED'}]};await writeFile(join(stage,'src/data/model-evidence.json'),JSON.stringify(research))}tasks.research={status:'stale',checkedAt:new Date().toISOString(),collectedAt:research?.collectedAt,errorCode:'EVIDENCE_COLLECTION_FAILED',lastError:'补充评测未更新，其他来源独立展示'}}
   }

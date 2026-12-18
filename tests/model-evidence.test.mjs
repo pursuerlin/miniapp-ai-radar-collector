@@ -4,7 +4,10 @@ import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parseEvidenceIndex,parseEvidenceDetail,collectModelEvidence,collectModelEvidenceFile,createEvidenceClient} from '../scripts/collect-model-evidence.mjs'
-import {validModelEvidence,evidenceRows,mergeEvidence,evidenceComparisons,evidenceDelivery} from '../src/domain/model-evidence.mjs'
+import {validModelEvidence,evidenceRows,mergeEvidence,evidenceComparisons,evidenceDelivery,evidenceDetailStates} from '../src/domain/model-evidence.mjs'
+import {researchTask} from '../scripts/refresh-data.mjs'
+import {buildSourceHealth} from '../scripts/collection-state.mjs'
+import {collectionHealthReport} from '../scripts/check-collection-health.mjs'
 import {parseGenEval,parseVBench,collectPublicBenchmarks} from '../scripts/collect-public-benchmarks.mjs'
 import {validPublicBenchmarks,mergePublicBenchmarks} from '../src/domain/public-benchmarks.mjs'
 const fixture=async name=>readFile(new URL('./fixtures/model-evidence/'+name,import.meta.url),'utf8')
@@ -164,4 +167,81 @@ test('one failed detail read may recover, while persistent transport errors rema
   assert.equal(calls,2)
   assert.equal(result.models.find(r=>r.id===row.id).detailStatus,recovers?'ok':'missing')
  }
+})
+
+
+// A newer index generation with a new score for the one model that had verified details.
+const nextIndex=index.replace('2026-11-17 20:10','2026-11-18 20:10').replace('| [GPT-6.1 Sol](https://aihot.news/leaderboard/gpt-6-1-sol) | OpenAI | 70.1 |','| [GPT-6.1 Sol](https://aihot.news/leaderboard/gpt-6-1-sol) | OpenAI | 70.2 |')
+const nextDetail=detail.replace('2026-11-17 20:10','2026-11-18 20:10').replace('| 综合 | 9 | 70.1 | 56 |','| 综合 | 9 | 70.2 | 56 |')
+const prior=data.models.find(r=>r.id===row.id)
+const failedCheck=code=>async path=>{if(path==='/leaderboard.md')return nextIndex;throw Object.assign(Error(code),{code})}
+const later=()=>new Date(Date.parse(prior.observedAt)+60000).toISOString()
+
+test('a failed detail check keeps the last verified details with their own times and still reports degradation',async()=>{
+ assert.notEqual(nextIndex,index);assert.equal(parseEvidenceIndex(nextIndex).models.find(r=>r.id===row.id).score,70.2)
+ const result=await collectModelEvidence({previous:data,now:later,get:failedCheck('EVIDENCE_HTTP_522')})
+ const model=result.models.find(r=>r.id===row.id)
+ assert.equal(result.status,'partial')
+ assert.ok(result.errors.some(e=>e.key===row.id&&e.code==='EVIDENCE_HTTP_522'))
+ assert.ok(validModelEvidence(result))
+ assert.equal(model.detailStatus,'stale')
+ // The leaderboard index still updates; the details stay the verified ones.
+ assert.equal(model.score,70.2)
+ assert.equal(model.sourceUpdatedAt,result.provenance.sourceUpdatedAt)
+ assert.equal(model.detailSourceUpdatedAt,prior.sourceUpdatedAt)
+ assert.equal(model.observedAt,prior.observedAt)
+ for(const key of ['categories','categoryRanks','evaluations','prices','context','openWeight'])assert.deepEqual(model[key],prior[key])
+ // Models without verified details are never invented.
+ const other=result.models.find(r=>r.id!==row.id)
+ assert.equal(other.detailStatus,'missing');assert.deepEqual(other.evaluations,[]);assert.deepEqual(other.prices,[])
+ // The detail generation is only claimed for a retained record, never ahead of the index.
+ const forged=structuredClone(result);forged.models.find(r=>r.id===row.id).detailSourceUpdatedAt=new Date(Date.parse(result.provenance.sourceUpdatedAt)+60000).toISOString()
+ assert.equal(validModelEvidence(forged),false)
+ const relabeled=structuredClone(result);relabeled.models.find(r=>r.id===row.id).detailStatus='ok'
+ assert.equal(validModelEvidence(relabeled),false)
+ // A degraded source stays degraded even though the details are usable.
+ const task=researchTask(result)
+ assert.equal(task.status,'stale');assert.equal(task.errorCode,'EVIDENCE_HTTP_522')
+ const source=buildSourceHealth({tasks:{research:task},payloads:{research:result}}).research
+ assert.equal(source.status,'stale')
+ assert.deepEqual(source.quality.retainedModels,[row.id])
+ assert.deepEqual(source.quality.verifiedModels,[])
+ assert.equal(source.quality.retained,1);assert.equal(source.quality.verified,0);assert.equal(source.quality.missing,97)
+ const report=collectionHealthReport({collection:{tasks:{research:task}},sourceHealth:{research:source},datasets:[{id:'research',status:'partial',freshness:'fresh'}]},{automatic:true})
+ assert.equal(report.status,'degraded')
+ assert.deepEqual(report.issues.map(issue=>[issue.id,issue.code,issue.blocking]),[['research','EVIDENCE_HTTP_522',false]])
+})
+
+test('a later successful check replaces retained details with the newly verified values',async()=>{
+ const retained=await collectModelEvidence({previous:data,now:later,get:failedCheck('EVIDENCE_HTTP_522')})
+ const again=await collectModelEvidence({previous:retained,now:later,get:failedCheck('EVIDENCE_HTTP_522')})
+ const kept=again.models.find(r=>r.id===row.id)
+ // Repeated failures do not drift the retained times or details.
+ assert.equal(kept.observedAt,prior.observedAt);assert.equal(kept.detailSourceUpdatedAt,prior.sourceUpdatedAt)
+ assert.deepEqual(kept.evaluations,prior.evaluations)
+ const verified=await collectModelEvidence({previous:again,now:later,get:async path=>path==='/leaderboard.md'?nextIndex:path.endsWith('/gpt-6-1-sol.md')?nextDetail:Promise.reject(Object.assign(Error(),{code:'EVIDENCE_HTTP_522'}))})
+ const fresh=verified.models.find(r=>r.id===row.id)
+ assert.equal(fresh.detailStatus,'ok');assert.equal(fresh.categories['综合'],70.2);assert.equal(fresh.evaluations.length,56)
+ assert.equal(fresh.sourceUpdatedAt,verified.provenance.sourceUpdatedAt)
+ assert.equal(fresh.detailSourceUpdatedAt,undefined)
+ assert.equal(fresh.observedAt,later())
+ assert.deepEqual(evidenceDetailStates(verified),{verified:[row.id],retained:[],reused:[],missing:verified.models.filter(r=>r.id!==row.id).map(r=>r.id)})
+ // A cached generation within its window is reused, not counted as verified this run.
+ const cached=await collectModelEvidence({previous:data,now:later,get:async path=>path==='/leaderboard.md'?index:detail})
+ assert.deepEqual(evidenceDetailStates(cached),{verified:[],retained:[],reused:[row.id],missing:cached.models.filter(r=>r.id!==row.id).map(r=>r.id)})
+})
+
+test('the file collector logs which models were verified, retained or left missing',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'model-evidence-'))
+ const lines=[],saved=console.log;console.log=line=>lines.push(line)
+ try{
+  await mkdir(join(root,'src/data'),{recursive:true})
+  await writeFile(join(root,'src/data/model-evidence.json'),JSON.stringify(data))
+  const get=createEvidenceClient({wait:async()=>{},fetcher:async url=>url.endsWith('/leaderboard.md')?new Response(nextIndex):new Response(null,{status:522})})
+  const result=await collectModelEvidenceFile({root,get})
+  assert.equal(result.models.find(r=>r.id===row.id).detailStatus,'stale')
+ }finally{console.log=saved;await rm(root,{recursive:true,force:true})}
+ const summary=JSON.parse(lines.at(-1))
+ assert.deepEqual(summary.retained,[row.id]);assert.deepEqual(summary.verified,[]);assert.deepEqual(summary.reused,[])
+ assert.equal(summary.missing.length,97);assert.equal(summary.errors,98)
 })
