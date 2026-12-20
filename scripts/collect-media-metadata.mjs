@@ -33,9 +33,18 @@ export function normalizeHuggingFace(body,id){
  return {sourceName:id,revision:body.sha,sourceCreatedAt:date(body.createdAt),sourceUpdatedAt:date(body.lastModified),fields}
 }
 // Resolve only local schema references. Never fetch references or inference URLs.
+// A schema may carry an anyOf/oneOf beside its own properties that only says which fields must be
+// present (fal added this to the Nano Banana edit inputs on 2026-12-19). Those branches refine
+// presence, not values, so the schema's own properties still describe the parameters. A branch that
+// declares values, or names a field the schema itself does not define, is not understood.
+const CONSTRAINT_KEYS=['type','minItems','maxItems','minLength','maxLength','minimum','maximum','description','title']
+const presenceOnly=(branches,properties)=>Array.isArray(branches)&&branches.length>0&&branches.every(branch=>plain(branch)&&Object.keys(branch).every(key=>key==='properties'
+ ?plain(branch.properties)&&Object.entries(branch.properties).every(([name,value])=>Object.hasOwn(properties,name)&&plain(value)&&Object.keys(value).every(k=>CONSTRAINT_KEYS.includes(k)))
+ :key==='required'&&Array.isArray(branch.required)&&branch.required.every(name=>safe(name)&&Object.hasOwn(properties,name))))
 function property(schema,root,depth=0){
  if(depth>8||!plain(schema))return {}
  if(schema.$ref){const path=/^#\/components\/schemas\/([A-Za-z0-9_]+)$/.exec(schema.$ref);return path?property(root.components?.schemas?.[path[1]],root,depth+1):{}}
+ if((schema.anyOf||schema.oneOf)&&plain(schema.properties)&&presenceOnly(schema.anyOf||schema.oneOf,schema.properties)){const {anyOf,oneOf,...base}=schema;return property(base,root,depth+1)}
  if(schema.anyOf||schema.oneOf){const branches=(schema.anyOf||schema.oneOf).map(s=>property(s,root,depth+1)).filter(s=>s.type!=='null');if(branches.length===1)return branches[0];if(branches.every(s=>Array.isArray(s.enum)||s.const!==undefined||s.type==='object'&&s.properties?.width&&s.properties?.height||['integer','number'].includes(s.type)&&Number.isFinite(s.minimum)&&Number.isFinite(s.maximum)))return {enum:[...new Set(branches.flatMap(s=>s.enum||(s.const!==undefined?[s.const]:s.type==='object'?['自定义尺寸（约束见原文）']:[`${s.minimum} – ${s.maximum}`])))]};return {}}
  if(schema.allOf){const out={};for(const p of schema.allOf)Object.assign(out,property(p,root,depth+1));return out}
  return schema

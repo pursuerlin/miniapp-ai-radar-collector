@@ -223,7 +223,16 @@ export function normalizeOfficialDocument(raw,source,id){
    const n=section('- `n:','- `output_compression:');const count=match(/minimum: (\d+)`, `maximum: (\d+)/,n)
    put('imageCount',`${count[1]} – ${count[2]}`,n)
    // The generation endpoint does not prove image input or edit-specific limits.
-   if(editing){const images=section('- `images:','- `prompt:');const refs=match(/maxItems: (\d+)/,images);put('referenceImages','最多 '+refs[1]+' 张',images);put('imageInput',true,images)}
+   if(editing){
+    // The page listed `images` first until 2026-12-18; since 2026-12-19 the parameters are alphabetical and
+    // `images` follows `prompt`. Read the block by its own top-level heading so that the order does not matter.
+    const lines=raw.split('\n'),starts=lines.map((line,index)=>line.startsWith('- `images:')?index:-1).filter(index=>index>=0)
+    if(starts.length!==1)fail('METADATA_DOCUMENT_SCHEMA_CHANGED')
+    let end=starts[0]+1
+    while(end<lines.length&&!/^- `/ .test(lines[end])&&!/^#{1,6} /.test(lines[end]))end++
+    const images=lines.slice(starts[0],end).join('\n'),refs=match(/maxItems: (\d+)/,images)
+    put('referenceImages','最多 '+refs[1]+' 张',images);put('imageInput',true,images)
+   }
    sourceNote=editing?'官方图片编辑接口选项；GIF/SVG 等额外模式有模型与项目权限限制。':'官方图片生成接口选项；编辑模式的参考图限制另行核验，不能将通用枚举视为该版本全部支持。'
    if(modelId==='gpt-image-2'){const shutdown=new Date(deprecation()[1]+' UTC');if(Number.isNaN(shutdown.getTime()))fail('METADATA_DOCUMENT_SCHEMA_CHANGED');sourceNote+='官方文档已将该模型标为弃用，自定义尺寸支持至计划关闭日 '+shutdown.toISOString().slice(0,10)+'。'}
   }
