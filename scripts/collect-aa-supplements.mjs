@@ -4,6 +4,11 @@ import {parseAaModels,parseAaIndexVersion,isAaModelSlug} from './collect-benchma
 // release from its current leaderboard. Preserve that source scope; the app may
 // rank verified scores from the same index edition in its combined view.
 export const AA_DETAIL_RELEASES=['gpt-6-1-sol','gpt-6-astra']
+// AA keeps a deprecated configuration on its release page after a new index edition stops
+// scoring it. The published payload is validated as a whole, and a supplemental list without
+// a single score is treated as a broken page, so only configurations the current edition
+// still scores are published. The page evidence records the unscored ones separately.
+const scored=row=>Number.isFinite(row.score)
 export async function collectAaSupplements({data,slugs,load,toRow,previousRows=[],previousIndexVersion}){
  const present=new Set(data.rows.map(r=>r.sourceModelId)),additionalRows=[],evidence=[],errors=[]
  for(const slug of slugs){
@@ -25,8 +30,9 @@ export async function collectAaSupplements({data,slugs,load,toRow,previousRows=[
     staged.push({...row,rankingScope:'detail',deprecated:true,observedAt:page.fetchedAt})
     ids.push(model.id)
    }
-   additionalRows.push(...staged);ids.forEach(id=>present.add(id))
-   evidence.push({url:page.url,sha256:page.sha256,indexVersion:data.indexVersion,modelIds:ids})
+   additionalRows.push(...staged.filter(scored));ids.forEach(id=>present.add(id))
+   const unscoredModelIds=staged.filter(row=>!scored(row)).map(row=>row.sourceModelId)
+   evidence.push({url:page.url,sha256:page.sha256,indexVersion:data.indexVersion,modelIds:ids,...(unscoredModelIds.length?{unscoredModelIds}:{})})
   }catch(error){
    errors.push({url,message:String(error.message).slice(0,160)})
    // Same-edition verified details can survive a transient request failure.
@@ -34,7 +40,7 @@ export async function collectAaSupplements({data,slugs,load,toRow,previousRows=[
    if(previousIndexVersion===data.indexVersion){
     const retained=previousRows.filter(r=>r.rankingScope==='detail'&&r.deprecated===true&&r.detailStatus==='verified'&&r.detailSourceUrl===url&&
       r.observedAt&&Date.now()-Date.parse(r.observedAt)>=0&&Date.now()-Date.parse(r.observedAt)<7*86400000&&!present.has(r.sourceModelId))
-    for(const row of retained){additionalRows.push({...row,retained:true});present.add(row.sourceModelId)}
+    for(const row of retained){present.add(row.sourceModelId);if(scored(row))additionalRows.push({...row,retained:true})}
    }
   }
  }

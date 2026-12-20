@@ -195,6 +195,10 @@ export async function collectCurrentAa({fetchPage,concurrency=6,maxAttempts=3,re
   data.provenance.rankingIndexVersion=rankingIndexVersion||null
   data.provenance.rankingDetailVersionMismatch=!!(rankingIndexVersion&&rankingIndexVersion!==indexVersion)
  }
- if(supplementSlugs.length){const extra=await collectAaSupplements({data,slugs:supplementSlugs,load,toRow:currentAaRow,previousRows:[...previousRows,...previousAdditionalRows],previousIndexVersion});data.additionalRows=extra.additionalRows;data.provenance.supplementEvidence=extra.supplementEvidence;data.provenance.supplementErrors=extra.supplementErrors}
+ if(supplementSlugs.length){const extra=await collectAaSupplements({data,slugs:supplementSlugs,load,toRow:currentAaRow,previousRows:[...previousRows,...previousAdditionalRows],previousIndexVersion});
+ // A supplemental list with no scored configuration left is left out entirely rather than
+ // published empty: the benchmark validator, and the app's own copy of it, read a list
+ // without a single score as a broken page.
+ if(extra.additionalRows.length)data.additionalRows=extra.additionalRows;data.provenance.supplementEvidence=extra.supplementEvidence;data.provenance.supplementErrors=extra.supplementErrors}
  return {data,rankingHtml:ranking.html}
 }
