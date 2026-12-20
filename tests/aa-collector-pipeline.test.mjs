@@ -233,3 +233,48 @@ test('AA model addresses accept URL unreserved characters and reject redirects o
   assert.equal(calls,1,'invalid addresses are rejected before requesting any detail page')
  }
 })
+
+// Deprecated configurations stay on their release page after AA stops scoring them for a
+// new index edition. The published payload is validated as a whole, so a supplemental list
+// without a single score would discard the entire benchmark.
+const supplement=(slug,id,score)=>({id,name:`${slug} ${id.slice(0,4)}`,slug:`${slug}-${id.slice(0,4)}`,release:{slug,name:slug},creator:{name:'OpenAI'},
+ deprecated:true,headline:{outputSpeed:20,timeToFirstToken:1,timeToFirstAnswerToken:2},intelligenceIndex:score})
+const supplementPages=pages=>async url=>{
+ if(url.endsWith('/leaderboards/models'))return releaseFlight(releaseModels())
+ const page=pages.find(p=>url===`https://artificialanalysis.ai/models/${p.slug}`)
+ if(page)return flight(page.models)
+ const details=releaseDetails(releaseModels()).filter(m=>url.endsWith('/'+m.release.slug))
+ if(!details.length)throw Error(`No captured page for ${url}`)
+ return flight(details)
+}
+
+test('unscored deprecated supplement configurations are not published and leave no empty list',async()=>{
+ const models=[supplement('gpt-6-1-sol','b25ac058-1e33-4c31-bbc9-a20c3ad0717a',null),supplement('gpt-6-1-sol','092a3b0e-c5c8-45dc-bf1b-53673c8ff352',null)]
+ const {data}=await collectCurrentAa({supplementSlugs:['gpt-6-1-sol'],fetchPage:supplementPages([{slug:'gpt-6-1-sol',models}])})
+ assert.equal('additionalRows' in data,false,'a supplemental list without a score is left out entirely')
+ assert.equal(validBenchmark(data),true)
+ assert.deepEqual(data.provenance.supplementErrors,[])
+ assert.deepEqual(data.provenance.supplementEvidence[0].modelIds,models.map(m=>m.id),'the page evidence still records what was read')
+ assert.deepEqual(data.provenance.supplementEvidence[0].unscoredModelIds,models.map(m=>m.id))
+})
+
+test('a supplement page keeps the scored configurations and drops only the unscored ones',async()=>{
+ const scored=supplement('gpt-6-astra','2f339a97-9a0d-499a-9cb5-e0db665bfa25',56.85)
+ const unscored=supplement('gpt-6-astra','1f541ef3-913f-4eb2-9d07-0e93c7a9a5e3',null)
+ const {data}=await collectCurrentAa({supplementSlugs:['gpt-6-astra'],fetchPage:supplementPages([{slug:'gpt-6-astra',models:[scored,unscored]}])})
+ assert.deepEqual(data.additionalRows.map(r=>r.sourceModelId),[scored.id])
+ assert.equal(data.additionalRows[0].score,56.85)
+ assert.equal(validBenchmark(data),true)
+ assert.deepEqual(data.provenance.supplementEvidence[0].unscoredModelIds,[unscored.id])
+})
+
+test('a failed supplement page retains only the previously verified configurations that still have a score',async()=>{
+ const fetchPage=supplementPages([{slug:'gpt-6-1-sol',models:[supplement('gpt-6-1-sol','b25ac058-1e33-4c31-bbc9-a20c3ad0717a',54.65),supplement('gpt-6-1-sol','092a3b0e-c5c8-45dc-bf1b-53673c8ff352',null)]}])
+ const first=await collectCurrentAa({supplementSlugs:['gpt-6-1-sol'],fetchPage})
+ const previousAdditionalRows=[...first.data.additionalRows,{...first.data.additionalRows[0],id:'gpt-6-1-sol-unscored',sourceModelId:'3b84fee3-b70a-41bc-819e-5fbdef9a0042',score:null}]
+ const {data}=await collectCurrentAa({maxAttempts:1,supplementSlugs:['gpt-6-1-sol'],previousRows:first.data.rows,previousAdditionalRows,previousIndexVersion:first.data.indexVersion,
+  fetchPage:async url=>{if(url.endsWith('/models/gpt-6-1-sol'))throw Error('request timed out');return fetchPage(url)}})
+ assert.deepEqual(data.additionalRows.map(r=>[r.sourceModelId,r.retained]),[['b25ac058-1e33-4c31-bbc9-a20c3ad0717a',true]])
+ assert.equal(validBenchmark(data),true)
+ assert.equal(data.provenance.supplementErrors.length,1)
+})
