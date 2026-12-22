@@ -328,7 +328,8 @@ export function normalizeOfficialDocument(raw,source,id){
    const format=cell('输出视频格式','[视频格式](');put('outputFormat',format.split(/,|<br\s*\/?>/).map(x=>x.trim()).filter(Boolean),format)
    if(id.includes('2-5')){
     const refs=cell('参考素材数量上限'),count=match(/(\d+)\s*张图/,refs);put('referenceImages',`全模态参考最多 ${count[1]} 张；首帧 1 张、首尾帧 2 张`,refs)
-    put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance[ -]2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*|\*\*Seedance-2\.6 和 Seedance-2\.5 输出的 1080p、4K 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/,doc)[0])
+    // The 2026-12-22 revision adds Seedance-2.6-flash to the same sentence; it is accepted only because the sentence still names the 1080p and 4K output of Seedance-2.5 itself.
+    put('constraints','首帧/首尾帧的画面比例跟随输入；视频编辑时比例为 adaptive、时长为 -1。1080p/4K 使用 H.265/HEVC 10bit，需注意播放器兼容性。',match(/\*\*Seedance[ -]2\.5 输出的 1080p、4k 视频均采用 10bit 位深与 H\.265\/HEVC 编码\*\*|\*\*Seedance-2\.6 和 Seedance-2\.5 输出的 1080p、4K 视频(?:，以及 Seedance-2\.6-flash 输出的 1080p 视频)?，?均采用 10bit 位深与 H\.265\/HEVC 编码\*\*/,doc)[0])
    }else put('constraints','4K 使用 H.265/HEVC 10bit 编码，部分播放器或浏览器可能无法直接播放。',match(/4K 视频采用 H\.265\/HEVC 编码格式输出，部分播放器或浏览器可能无法直接播放/,doc)[0])
    sourceNote='所列为火山方舟对应系列与日期版本的接口规格；AA 未披露是否采用同一服务端修订，不能将官方可选配置当作榜单评测配置。'
   }else{

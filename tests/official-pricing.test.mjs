@@ -301,6 +301,40 @@ test('Seedance 2.5 reads its merged 2.6 page from the 2.5 column only',async()=>
  assert.deepEqual(collected.documentRecords[0].fields,before.fields)
 })
 
+test('Seedance 2.5 reads the 2026-12-22 revision that adds a 2.6-flash column and rewords the 10bit sentence',async()=>{
+ const revised=await fixture('seedance25-26-2026-12-22.md')
+ const parse=body=>normalizeOfficialDocument(body,'volcengine','doubao-seedance-2-5-260628')
+ const before=parse(await fixture('seedance25.md'))
+ const {fields,fieldEvidence}=parse(revised)
+ assert.deepEqual(fields,before.fields)
+ assert.match(fieldEvidence.constraints,/Seedance-2\.6 和 Seedance-2\.5 输出的 1080p、4K 视频，以及 Seedance-2\.6-flash 输出的 1080p 视频，均采用 10bit 位深与 H\.265\/HEVC 编码/)
+ assert.match(fieldEvidence.nativeAudio,/生成有声视频：◉；Model ID：doubao-seedance-2-5-260628/)
+ // Edit one table row in place so that only that row of the capability table changes.
+ const inRow=(name,from,to)=>{const lines=revised.split('\n'),i=lines.findIndex(l=>l.startsWith('|')&&l.includes(name));assert.ok(i>=0,name);const changed=lines[i].replace(from,to);assert.notEqual(changed,lines[i],name+' '+from);lines[i]=changed;return lines.join('\n')}
+ // The neighbouring 2.6, 2.6-flash and 2.5-flash columns never leak into the 2.5 record.
+ assert.deepEqual(parse(inRow('[分辨率](','1080p（10bit 位深） |480p','8K |480p')).fields,before.fields)
+ assert.deepEqual(parse(inRow('**参考素材数量上限**','|20<br><br>10 张图','|20<br><br>9 张图')).fields,before.fields)
+ // The 2.5 column itself is the one that is read.
+ assert.equal(parse(inRow('**参考素材数量上限**','|20<br><br>10 张图<br><br>5 个视频<br><br>5 个音频 |50<br><br>30 张图','|20<br><br>10 张图<br><br>5 个视频<br><br>5 个音频 |50<br><br>31 张图')).fields.referenceImages,'全模态参考最多 31 张；首帧 1 张、首尾帧 2 张')
+ for(const [body,code] of [
+  [inRow('**模型 ID**','|doubao\\-seedance\\-2\\-5\\-260628 |','|doubao\\-seedance\\-2\\-6\\-261215 |'),'METADATA_IDENTITY_INVALID'],
+  [inRow('|模型 / 能力 |','|[Seedance-2.5](','|[Seedance-2.6]('),'METADATA_IDENTITY_INVALID'],
+  [inRow('[时长](',' |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |',' |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |4~30 秒；<br><br>\\-1 |'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [inRow('[生成有声视频]',' |◉ |◉ |◉ |◉ |',' |◉ |◉ |— |◉ |'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  [revised.replace('**Seedance\\-2.6 和 Seedance\\-2.5 输出的 1080p、4K 视频，以及 Seedance\\-2.6\\-flash 输出的 1080p 视频，均采用 10bit 位深与 H.265/HEVC 编码**','**Seedance\\-2.6 和 Seedance\\-2.6\\-flash 输出的 1080p、4K 视频，均采用 10bit 位深与 H.265/HEVC 编码**'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+ ])assert.throws(()=>parse(body),error=>error.code===code,code)
+ // Collection still fetches the merged page from its new path, keeps the published URL and reports no error.
+ const target={id:'57913d03-a959-4752-8027-8991612448ed',name:'Dreamina Seedance 2.5',provider:'ByteDance Seed',boards:['text-to-video']}
+ const registry={schemaVersion:1,revision:1,models:[{id:'official-volcengine-doubao-seedance-2-5-260628',reviewedAt:'2026-11-18T06:46:34.565Z',targets:[target],sources:[{source:'volcengine',id:'doubao-seedance-2-5-260628',scope:'endpoint'}]}]}
+ const collected=await collectMediaMetadata({registry,media:{boards:[{id:'text-to-video',rows:[target]}]},fetcher:async url=>{
+  assert.equal(url,'https://docs.volcengine.com/docs/zh/ark/seedance-2-5-and-2-6.md')
+  return new Response(revised,{headers:{'Content-Type':'text/markdown'}})
+ }})
+ assert.deepEqual(collected.errors,[])
+ assert.equal(collected.documentRecords[0].url,'https://docs.volcengine.com/docs/zh/ark/seedance-2-5.md')
+ assert.deepEqual(collected.documentRecords[0].fields,before.fields)
+})
+
 test('MiniMax H3 Max pricing reads the added 1080P tier and keeps the two-tier table',async()=>{
  const document=await fixture('minimax-pricing-2026-12-18.md')
  const parse=raw=>normalizeOfficialDocument(raw,'minimax','MiniMax-H3-Max-pricing')
