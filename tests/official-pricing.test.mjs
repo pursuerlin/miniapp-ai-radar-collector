@@ -71,6 +71,22 @@ test('Qwen Image reads the API reference that replaced the redirected text-to-im
  assert.deepEqual(normalizeOfficialDocument(renamed,'alibaba','qwen-image-3.0-pro').fields,normalizeOfficialDocument(current,'alibaba','qwen-image-3.0-pro').fields)
 })
 
+test('a redirected metadata source is reported as its HTTP status, not as a request failure',async()=>{
+ const target={id:'wan',name:'Wan 3.0 Video',provider:'Alibaba',boards:['text-to-video']}
+ const registry={schemaVersion:1,revision:1,models:[{id:'wan',reviewedAt:'2026-11-18T07:48:40.487Z',targets:[target],sources:[{source:'alibaba',id:'wan3.0-video',scope:'endpoint'}]}]}
+ let requests=0
+ const result=await collectMediaMetadata({registry,media:{boards:[{id:'text-to-video',rows:[target]}]},fetcher:async(url,options)=>{
+  requests++
+  assert.equal(url,'https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-api-reference.md')
+  assert.equal(options.redirect,'manual')
+  return new Response(null,{status:301,headers:{Location:'https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation.md'}})
+ }})
+ // A moved document is not transient: it is requested once and never followed.
+ assert.equal(requests,1)
+ assert.deepEqual(result.errors,[{key:'wan:alibaba:wan3.0-video',code:'METADATA_HTTP_301',documentSource:'alibaba'}])
+ assert.deepEqual(result.documentRecords,[])
+})
+
 test('Qwen Image metadata fetches the moved API reference and keeps the published source URL compatible',async()=>{
  const registry=JSON.parse(await readFile(new URL('../scripts/config/media-metadata-registry.json',import.meta.url),'utf8'))
  const pages={
@@ -132,7 +148,7 @@ test('Grok metadata fetches its migrated official host and keeps the published s
   registry,media:{boards:[{id:'text-to-image',rows:[target]}]},
   fetcher:async(url,options)=>{
    assert.equal(url,'https://docs.grok.com/developers/model-capabilities/images/generation.md')
-   assert.equal(options.redirect,'error')
+   assert.equal(options.redirect,'manual')
    return new Response(document.replace('### Aspect Ratio','### Aspect ratio'),{headers:{'Content-Type':'text/markdown'}})
   },
  })

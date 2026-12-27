@@ -149,7 +149,9 @@ export async function collectMediaMetadata({registry,media,previous,fetcher=fetc
       try{
        // Some .md documentation routes return 404 for Accept: text/markdown.
        // Use the explicit allowlisted URL and verify MIME + contract below.
-       let response;try{response=await fetcher(url,{headers:{Accept:isDocumentSource(source.source)?'*/*':'application/json'},redirect:'error',signal:AbortSignal.timeout(Math.max(1,Math.ceil(Math.min(20000,remaining()))))})}catch{throw fail(remaining()<=0?'METADATA_TIME_BUDGET':'METADATA_REQUEST_FAILED')}
+       // redirect:'manual' never follows a redirect either, and a moved document is then reported as its
+       // 3xx status. redirect:'error' made fetch throw, which was recorded as a network failure.
+       let response;try{response=await fetcher(url,{headers:{Accept:isDocumentSource(source.source)?'*/*':'application/json'},redirect:'manual',signal:AbortSignal.timeout(Math.max(1,Math.ceil(Math.min(20000,remaining()))))})}catch{throw fail(remaining()<=0?'METADATA_TIME_BUDGET':'METADATA_REQUEST_FAILED')}
        if(!response.ok){const error=fail('METADATA_HTTP_'+response.status),retry=response.headers.get('retry-after');if(response.status===429&&retry){const ms=/^\d+$/.test(retry)?Date.parse(now())+Number(retry)*1000:Date.parse(retry);if(Number.isFinite(ms)&&ms>Date.parse(now()))error.retryAfterAt=new Date(ms).toISOString()}throw error}
        let raw;try{raw=await responseText(response)}catch(e){if(e.code==='METADATA_PAYLOAD_TOO_LARGE')throw e;throw fail('METADATA_REQUEST_FAILED')}
        if(isDocumentSource(source.source)){if(!/text\/(markdown|plain)/i.test(response.headers.get('content-type')||''))throw fail('METADATA_DOCUMENT_INVALID');failures.set(source.source,0);return raw}
