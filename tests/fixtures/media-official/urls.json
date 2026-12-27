@@ -29,6 +29,8 @@
   "https://www.alibabacloud.com/help/en/model-studio/happyhorse-1-0-i2v.md": "happy10i.md",
   "https://docs.bfl.ml/api-reference/utility/generate-a-video-with-flux-3-max.md": "bfl-max.md",
   "https://www.alibabacloud.com/help/en/model-studio/text-to-image.md": "qwen-api.md",
+  "https://www.alibabacloud.com/help/en/model-studio/qwen-image-generation-and-editing-api-reference.md": "qwen-api-2026-12-27.md",
+  "https://www.alibabacloud.com/help/en/model-studio/image-model.md": "qwen-overview-2026-12-27.md",
   "https://www.alibabacloud.com/help/en/model-studio/happyhorse-text-to-video-api-reference.md": "happy-t-api.md",
   "https://www.alibabacloud.com/help/en/model-studio/happyhorse-image-to-video-api-reference.md": "happy-i-api.md",
   "https://www.alibabacloud.com/help/en/model-studio/wan3-0-video.md": "wan3-card.md",

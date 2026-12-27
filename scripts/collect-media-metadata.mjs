@@ -133,8 +133,11 @@ export async function collectMediaMetadata({registry,media,previous,fetcher=fetc
     // published attribution URL readable by existing snapshot validators.
     // Volcengine merged its Seedance 2.5 page into the 2.6 page on 2026-12-18 and the old path
     // now returns 404; the published URL stays until the app's copy of the validator moves too.
+    // Alibaba turned text-to-image.md into an overview page on 2026-12-27 and 301s the old path to it;
+    // the Qwen-Image 3.0/2.1 limits moved to the API reference, and the published URL stays for the same reason.
     const url=source.source==='xai'?base.url.replace('https://docs.x.ai/','https://docs.grok.com/'):
      source.source==='volcengine'&&source.id==='doubao-seedance-2-5-260628'?base.url.replace('/seedance-2-5.md','/seedance-2-5-and-2-6.md'):
+     source.source==='alibaba'&&source.id.startsWith('qwen')?base.url.replace('/text-to-image.md','/qwen-image-generation-and-editing-api-reference.md'):
      isDocumentSource(source.source)?base.url:source.source==='bfl'?'https://api.bfl.ai/openapi.json':source.source==='huggingface'?'https://huggingface.co/api/models/'+source.id+'/revision/'+source.revision:'https://api.fal.ai/v1/models?'+new URLSearchParams({endpoint_id:source.id,expand:'openapi-3.0'})
     if(!responses.has(url))responses.set(url,(async()=>{
      if((failures.get(source.source)||0)>=3)throw fail('METADATA_SOURCE_UNAVAILABLE')
