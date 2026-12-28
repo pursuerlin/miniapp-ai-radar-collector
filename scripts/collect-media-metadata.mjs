@@ -133,8 +133,11 @@ export async function collectMediaMetadata({registry,media,previous,fetcher=fetc
     // published attribution URL readable by existing snapshot validators.
     // Volcengine merged its Seedance 2.5 page into the 2.6 page on 2026-12-18 and the old path
     // now returns 404; the published URL stays until the app's copy of the validator moves too.
+    // Alibaba turned text-to-image.md into an overview page on 2026-12-27 and 301s the old path to it;
+    // the Qwen-Image 3.0/2.1 limits moved to the API reference, and the published URL stays for the same reason.
     const url=source.source==='xai'?base.url.replace('https://docs.x.ai/','https://docs.grok.com/'):
      source.source==='volcengine'&&source.id==='doubao-seedance-2-5-260628'?base.url.replace('/seedance-2-5.md','/seedance-2-5-and-2-6.md'):
+     source.source==='alibaba'&&source.id.startsWith('qwen')?base.url.replace('/text-to-image.md','/qwen-image-generation-and-editing-api-reference.md'):
      isDocumentSource(source.source)?base.url:source.source==='bfl'?'https://api.bfl.ai/openapi.json':source.source==='huggingface'?'https://huggingface.co/api/models/'+source.id+'/revision/'+source.revision:'https://api.fal.ai/v1/models?'+new URLSearchParams({endpoint_id:source.id,expand:'openapi-3.0'})
     if(!responses.has(url))responses.set(url,(async()=>{
      if((failures.get(source.source)||0)>=3)throw fail('METADATA_SOURCE_UNAVAILABLE')
@@ -146,7 +149,9 @@ export async function collectMediaMetadata({registry,media,previous,fetcher=fetc
       try{
        // Some .md documentation routes return 404 for Accept: text/markdown.
        // Use the explicit allowlisted URL and verify MIME + contract below.
-       let response;try{response=await fetcher(url,{headers:{Accept:isDocumentSource(source.source)?'*/*':'application/json'},redirect:'error',signal:AbortSignal.timeout(Math.max(1,Math.ceil(Math.min(20000,remaining()))))})}catch{throw fail(remaining()<=0?'METADATA_TIME_BUDGET':'METADATA_REQUEST_FAILED')}
+       // redirect:'manual' never follows a redirect either, and a moved document is then reported as its
+       // 3xx status. redirect:'error' made fetch throw, which was recorded as a network failure.
+       let response;try{response=await fetcher(url,{headers:{Accept:isDocumentSource(source.source)?'*/*':'application/json'},redirect:'manual',signal:AbortSignal.timeout(Math.max(1,Math.ceil(Math.min(20000,remaining()))))})}catch{throw fail(remaining()<=0?'METADATA_TIME_BUDGET':'METADATA_REQUEST_FAILED')}
        if(!response.ok){const error=fail('METADATA_HTTP_'+response.status),retry=response.headers.get('retry-after');if(response.status===429&&retry){const ms=/^\d+$/.test(retry)?Date.parse(now())+Number(retry)*1000:Date.parse(retry);if(Number.isFinite(ms)&&ms>Date.parse(now()))error.retryAfterAt=new Date(ms).toISOString()}throw error}
        let raw;try{raw=await responseText(response)}catch(e){if(e.code==='METADATA_PAYLOAD_TOO_LARGE')throw e;throw fail('METADATA_REQUEST_FAILED')}
        if(isDocumentSource(source.source)){if(!/text\/(markdown|plain)/i.test(response.headers.get('content-type')||''))throw fail('METADATA_DOCUMENT_INVALID');failures.set(source.source,0);return raw}

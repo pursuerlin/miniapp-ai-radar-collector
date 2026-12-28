@@ -17,6 +17,22 @@ export function alibabaDocument(raw,id,{put,match,section}){
   if(inputs.length)put('imageInputPrice',inputs.map(render).join('；'),inputs.map(m=>m[0]).join(' '))
   sourceNote='仅适用于阿里云百炼北京地域的所列版本与规格，不含限时优惠；其他地域和渠道价格不同，不能当作 AA 评测费用。'+(images?'图片输入另计，不能把输出单价当作总费用。':'按视频时长计费，其他输入或功能费用以实际账单和原文为准。')
   if(combinedVideo)sourceNote+='输入视频和输出视频均按输出分辨率对应的每秒价格计费；计费时长为输入与输出视频时长之和。'
+ }else if(model.startsWith('qwen-image')&&raw.startsWith('# Qwen-Image Generation and Editing API Reference\n')){
+  // Since 2026-12-27 this API reference holds the Qwen-Image 3.0/2.1 limits that text-to-image.md used to state.
+  // Its overview table gives one specification cell to several model rows through rowSpan, so the cell is only
+  // read when this model is one of the rows it spans. The aspect ratio and the count come from the synchronous
+  // DashScope parameters, whose text-to-image bullet repeats the same pixel range.
+  const overview=section('## Model Overview','## Scope')
+  const head=match(/<tr><td><p>qwen-image-3\.0-pro<\/p><\/td><td><p>[\s\S]*?<\/p><\/td><td rowSpan=\{(\d+)\}>([\s\S]*?)<\/td><\/tr>/,overview)
+  const span=Number(head[1]),end=overview.indexOf('</tbody>',head.index),rows=end<0?[]:[...overview.slice(head.index+head[0].length,end).matchAll(/<tr><td><p>([^<]+)<\/p><\/td><td><p>[\s\S]*?<\/p><\/td><\/tr>/g)].map(m=>m[1])
+  if(end<0||!Number.isInteger(span)||span<2||rows.length!==span-1||!['qwen-image-3.0-pro',...rows].includes(model))throw Object.assign(Error('METADATA_IDENTITY_INVALID'),{code:'METADATA_IDENTITY_INVALID'})
+  const pixels=match(/<strong>Text-to-image \(T2I\)<\/strong>: The total number of pixels must be between 512\\\*512 and 2048\\\*2048\./,head[2])
+  put('dimensions','512×512 – 2048×2048 像素档位；非方形尺寸见原文',pixels[0])
+  const sync=section('## DashScope synchronous calls (recommended)','## DashScope asynchronous calls')
+  const ratio=match(/<strong>Text-to-image \(T2I\)<\/strong>: The pixel area ranges from 512\\\*512 to 2048\\\*2048, and the aspect ratio ranges from (\d+:\d+) to (\d+:\d+)\./,section('<strong>size</strong> `string` (optional)','<strong>negative\\_prompt</strong>',sync))
+  put('aspectRatio',`${ratio[1]} – ${ratio[2]}`,ratio[0])
+  const n=match(/The number of output images\. (\d+) to (\d+) images can be output, and the default value is 1\./,section('<strong>n</strong> `integer` (optional)','<strong>size</strong>',sync))
+  put('imageCount',`${n[1]} – ${n[2]}`,n[0]);sourceNote='该页同时列出 Qwen-Image 3.0 与 2.1 系列，此处只取文生图（T2I）项；尺寸按总像素计，不是单边上限。不套用到图片编辑模式。'
  }else if(model.startsWith('qwen-image')){
   match(/qwen-image-3\.0-pro/)
   const sizes=match(/qwen-image-3\.0 series(?:,| and) qwen-image-2\.1 series<\/strong>: ([^\n]+)/)
