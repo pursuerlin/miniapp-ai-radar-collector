@@ -26,13 +26,29 @@ export function skillFrontmatter(raw){
 }
 export function projectDescription(entry,meta,editorial=[]){const annotation=editorial.find(a=>a.githubId===meta.id&&a.sourceHash===createHash('sha256').update(meta.description||'').digest('hex'));return entry.description||annotation?.description||meta.description||meta.full_name}
 export function isAiProject(meta){return /(?:\bai\b|\bllm\b|\bagent\b|\bagents\b|\bmcp\b|\bmachine.learning\b|\bdiffusion\b|\blanguage.models?\b|\bartificial.intelligence\b|claude|chatgpt|人工智能|大模型)/i.test([meta.description,...(meta.topics||[])].join(' '))}
+const skillPath=url=>{try{return new URL(url).pathname.replace(/\/+$/,'').toLowerCase()}catch{return ''}}
 export function createResourceClient({cli=false,fetcher=fetch,token=process.env.GH_TOKEN||process.env.GITHUB_TOKEN,wait=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  return {async api(path){
   if(cli){try{const {stdout}=await exec('gh',['api',path],{maxBuffer:6e6,timeout:25000});return JSON.parse(stdout)}catch(e){const code=String(e.stderr||'').match(/HTTP (\d{3})/)?.[1];throw Error(['403','429'].includes(code)?'GITHUB_RATE_LIMIT':code?`GITHUB_HTTP_${code}`:'GITHUB_UNAVAILABLE')}}
   for(let attempt=0;attempt<3;attempt++){try{const r=await fetcher('https://api.github.com/'+path,{headers:{Accept:'application/vnd.github+json','User-Agent':'Mojing-Practice-Collector',...(token?{Authorization:`Bearer ${token}`}:{})},signal:AbortSignal.timeout(20000)});if(!r.ok){if([403,429].includes(r.status))throw Error('GITHUB_RATE_LIMIT');if(r.status>=500&&attempt<2){await wait(1000*(attempt+1));continue}throw Error('GITHUB_HTTP_'+r.status)}return await r.json()}catch(e){if(attempt===2||/GITHUB_/.test(e.message))throw e;await wait(1000*(attempt+1))}}
  },async trending(period){const r=await fetcher('https://github.com/trending?since='+period,{headers:{'User-Agent':'Mozilla/5.0 Mojing-Practice-Collector'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('TRENDING_HTTP_'+r.status);return r.text()},async skillTrending(url,{attempts=2,timeout=20000}={}){
   if(!/^https:\/\/(?:www\.)?skills\.sh\/(?:trending|api\/skills\/trending\/0|[\w.-]+\/[\w.-]+\/[\w.-]+)$/.test(url))throw Error('SKILL_SOURCE_URL_INVALID')
-  for(let attempt=0;attempt<attempts;attempt++){try{const r=await fetcher(url.replace('https://skills.sh/','https://www.skills.sh/'),{headers:{'User-Agent':'Mozilla/5.0 Mojing-Practice-Collector',Accept:url.includes('/api/')?'application/json':'text/html'},signal:AbortSignal.timeout(timeout)});if(!r.ok)throw Error('SKILL_HTTP_'+r.status);const body=await r.text();if(body.length>6000000)throw Error('SKILL_BODY_TOO_LARGE');return body}catch(e){if(attempt===attempts-1||e.message==='SKILL_HTTP_404')throw e;await wait(1000*(attempt+1))}}
+  const target=url.replace('https://skills.sh/','https://www.skills.sh/'),path=skillPath(target)
+  for(let attempt=0;attempt<attempts;attempt++){try{
+   const r=await fetcher(target,{headers:{'User-Agent':'Mozilla/5.0 Mojing-Practice-Collector',Accept:url.includes('/api/')?'application/json':'text/html'},signal:AbortSignal.timeout(timeout)})
+   // A redirect to another path means the page is gone. Record that without downloading the slow replacement.
+   if(typeof r.url==='string'&&r.url&&skillPath(r.url)!==path){try{await r.body?.cancel()}catch{}throw Error('SKILL_SOURCE_MOVED')}
+   if(!r.ok){
+    let reason='';if(r.status===400&&url.includes('/api/')){try{reason=JSON.parse(await r.text())?.error||''}catch{}}
+    throw Error(reason==='Invalid view'?'SKILL_API_VIEW_CHANGED':'SKILL_HTTP_'+r.status)
+   }
+   const body=await r.text();if(body.length>6000000)throw Error('SKILL_BODY_TOO_LARGE');return body
+  }catch(e){
+   const status=Number(/^SKILL_HTTP_(\d{3})$/.exec(e.message)?.[1])
+   // Only a slow or overloaded answer is worth repeating; a refused view, a moved page or a missing Skill is final.
+   if(attempt===attempts-1||(status&&status<500&&status!==408&&status!==429)||/CHANGED|MOVED|TOO_LARGE|URL_INVALID/.test(e.message))throw e
+   await wait(1000*(attempt+1))
+  }}
  }}
 }
 export async function collectPracticeResources({root='.',client=createResourceClient(),now=new Date().toISOString(),registry,previous,guides,onlySkills=false}={}){
