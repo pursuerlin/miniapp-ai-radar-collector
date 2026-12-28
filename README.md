@@ -8,6 +8,7 @@ Data is published to https://pursuerlin.github.io/miniapp-ai-radar-data/radar/ a
 
 - News: every 30 minutes; model catalogue: every 4 hours; full collection: twice daily.
 - Automatic runs repair overdue sources independently and retain verified snapshots on source failure, without advancing their observation times.
+- skills.sh retired its public 24-hour Skill leaderboard after 2026-12-22: `/api/skills/trending/0` answers `Invalid view`, `/trending` redirects to the home page, and the replacement `/api/v1/skills?view=trending` requires a Vercel OIDC token this collector does not hold. Until an authenticated source exists, `skills-trending:24h` is recorded as `SOURCE_CHANGED` and keeps its last verified rows for seven days. skills.sh reads use a 60-second timeout with retries; a slow answer is never recorded as a redesign.
 - The two-hour external heartbeat makes one lightweight AA configuration-list check. A changed model/configuration set triggers the existing full AA collector; score-only changes remain on the normal collection cadence.
 - GitHub scheduling is best effort. `workflow_dispatch` with `heartbeat=true` can fill a delayed news slot.
 - A one-off `workflow_dispatch` input `restore_evidence_from` takes a full data repository commit SHA and restores that snapshot's verified model-evidence details onto models that currently have none, marked stale. Use it with a profile that includes research and leave it empty otherwise; scheduled runs and heartbeats never use it.

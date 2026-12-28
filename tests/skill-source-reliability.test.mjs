@@ -73,7 +73,7 @@ test('Skill totals come from the matching detail card and keep the original prec
 test('featured totals look up exact Skill identities independently of the 24h leaderboard',async()=>{
  const entries=[{id:'first',repo:'Owner/Repo',name:'first'},{id:'other',repo:'owner/repo',name:'other'},{id:'gone',repo:'owner/repo',name:'gone'}]
  const {totals,unlisted,failed}=await collectFeaturedInstallTotals({entries,now,load:async(url,options)=>{
-  assert.equal(options.attempts,1)
+  assert.deepEqual(options,{attempts:2,timeout:60000})
   if(url.endsWith('/gone'))throw Error('SKILL_HTTP_404')
   const id=url.split('/').at(-1)
   const repo=id==='first'?'owner/repo':'different/repo'
@@ -84,4 +84,61 @@ test('featured totals look up exact Skill identities independently of the 24h le
  assert.deepEqual([...totals],[['first',{label:'108.1K',observedAt:now}]])
  assert.equal(unlisted,1)
  assert.equal(failed,1)
+})
+test('featured totals stop at their deadline and count unread entries as failed',async()=>{
+ const untouched=await collectFeaturedInstallTotals({entries:[{id:'a',repo:'o/r',name:'a'},{id:'b',repo:'o/r',name:'b'}],now,deadlineMs:-1,load:async()=>{throw Error('must not be read')}})
+ assert.deepEqual([...untouched.totals],[]);assert.equal(untouched.failed,2)
+})
+
+test('only slow or overloaded reads are repeated; a refused view, a moved page and a missing Skill are final',async()=>{
+ const removed=JSON.parse(await readFile('tests/fixtures/skills-sh-trending-removed-2026-12-28.json','utf8'))
+ const ok=body=>({ok:true,text:async()=>body}),status=(code,body='')=>({ok:false,status:code,text:async()=>body})
+ const run=async(url,responses,options)=>{const seen=[],queue=responses.slice();const client=createResourceClient({wait:async()=>{},fetcher:async()=>{seen.push(url);const next=queue.length>1?queue.shift():queue[0];if(next instanceof Error)throw next;return next}});return {seen,result:await client.skillTrending(url,options).then(body=>({body}),error=>({error:error.message}))}}
+ const apiUrl=removed.api.url,pageUrl=removed.page.url,detailUrl='https://skills.sh/Owner/Repo/Name'
+ assert.deepEqual(await run(apiUrl,[status(400,removed.api.body)],{attempts:3}),{seen:[apiUrl],result:{error:'SKILL_API_VIEW_CHANGED'}})
+ assert.deepEqual(await run(apiUrl,[status(400,'{"error":"Bad request"}')],{attempts:3}),{seen:[apiUrl],result:{error:'SKILL_HTTP_400'}})
+ assert.deepEqual(await run(apiUrl,[status(500),ok(api())],{attempts:3}),{seen:[apiUrl,apiUrl],result:{body:api()}})
+ assert.deepEqual(await run(apiUrl,[status(429),ok(api())],{attempts:3}),{seen:[apiUrl,apiUrl],result:{body:api()}})
+ assert.deepEqual(await run(apiUrl,[Object.assign(Error('timeout'),{name:'TimeoutError'}),ok(api())],{attempts:3}),{seen:[apiUrl,apiUrl],result:{body:api()}})
+ assert.deepEqual(await run(apiUrl,[status(503),status(503),status(503)],{attempts:3}),{seen:[apiUrl,apiUrl,apiUrl],result:{error:'SKILL_HTTP_503'}})
+ let cancelled=0
+ assert.deepEqual(await run(pageUrl,[{ok:true,url:removed.page.location,body:{cancel:async()=>{cancelled++}},text:async()=>{throw Error('the replacement must not be downloaded')}}],{attempts:3}),{seen:[pageUrl],result:{error:'SKILL_SOURCE_MOVED'}})
+ assert.equal(cancelled,1)
+ assert.deepEqual(await run(detailUrl,[{ok:true,url:'https://www.skills.sh/owner/repo/name/',text:async()=>'detail'}],{attempts:2}),{seen:[detailUrl],result:{body:'detail'}})
+ assert.deepEqual(await run(detailUrl,[ok('detail')],{attempts:2}),{seen:[detailUrl],result:{body:'detail'}})
+ assert.deepEqual(await run(detailUrl,[status(404),ok('detail')],{attempts:2}),{seen:[detailUrl],result:{error:'SKILL_HTTP_404'}})
+ assert.deepEqual(await run(detailUrl,[ok('x'.repeat(6000001)),ok('detail')],{attempts:2}),{seen:[detailUrl],result:{error:'SKILL_BODY_TOO_LARGE'}})
+})
+
+test('the recorded removal of the public 24h list is reported as a source change, not as slowness',async()=>{
+ const removed=JSON.parse(await readFile('tests/fixtures/skills-sh-trending-removed-2026-12-28.json','utf8'))
+ const fetcher=async url=>url.includes('/api/')?{ok:false,status:removed.api.status,text:async()=>removed.api.body}:{ok:true,url:removed.page.location,body:{cancel:async()=>{}},text:async()=>{throw Error('the home page must not be downloaded')}}
+ const live=await collectSkillTrending({load:url=>createResourceClient({fetcher,wait:async()=>{}}).skillTrending(url),previous:[trend],now})
+ assert.equal(live.source.code,'SOURCE_CHANGED');assert.equal(live.source.status,'stale');assert.equal(live.source.observedAt,trend.trend.observedAt)
+ assert.equal(live.rows[0].trend.observedAt,trend.trend.observedAt);assert.equal(live.rows[0].checkedAt,now)
+ const refused=await collectSkillTrending({load:async url=>{throw url.includes('/api/')?Error('SKILL_API_VIEW_CHANGED'):Object.assign(Error('timeout'),{name:'TimeoutError'})},previous:[trend],now})
+ assert.equal(refused.source.code,'SOURCE_CHANGED')
+ const moved=await collectSkillTrending({load:async url=>{throw url.includes('/api/')?Error('SKILL_HTTP_400'):Error('SKILL_SOURCE_MOVED')},previous:[trend],now})
+ assert.equal(moved.source.code,'SOURCE_CHANGED')
+ const expired=await collectSkillTrending({load:async url=>{throw url.includes('/api/')?Error('SKILL_API_VIEW_CHANGED'):Error('SKILL_SOURCE_MOVED')},previous:[trend],now:new Date(Date.parse(now)+8*86400000).toISOString()})
+ assert.equal(expired.source.status,'error');assert.deepEqual(expired.rows,[])
+ // A sign-in page or a timeout alone is not evidence of a redesign.
+ const timeout=()=>Object.assign(Error('timeout'),{name:'TimeoutError'})
+ const slow=await collectSkillTrending({load:async url=>url.includes('/api/')?'<html>Sign in</html>':Promise.reject(timeout()),previous:[trend],now})
+ assert.equal(slow.source.code,'TIMEOUT')
+})
+
+test('slow reads get long timeouts with retries, and a slow listing does not consume the detail budget',async()=>{
+ const detail='<script type="application/ld+json">'+JSON.stringify({'@type':'SoftwareApplication',url:`https://www.skills.sh/${trend.repo}/${trend.name}`,name:trend.name,description:trend.originalDescription})+'</script>'+`npx skills add https://github.com/${trend.repo} --skill ${trend.name}`
+ const seen=[]
+ const result=await collectSkillTrending({load:async(url,options)=>{seen.push([url,options]);return url.includes('/api/')?api():detail},now,detailTtlMs:0})
+ assert.deepEqual(seen,[['https://www.skills.sh/api/skills/trending/0',{attempts:3,timeout:60000}],['https://skills.sh/'+trend.repo+'/'+trend.name,{attempts:2,timeout:60000}]])
+ assert.equal(result.source.status,'ok');assert.equal(result.source.detailsVerified,1)
+ const fallback=[]
+ await collectSkillTrending({load:async(url,options)=>{fallback.push([url,options]);if(url.includes('/api/'))throw Error('SKILL_HTTP_503');return html},now,detailTtlMs:0})
+ assert.deepEqual(fallback[1],['https://skills.sh/trending',{attempts:2,timeout:60000}])
+ const slow=await collectSkillTrending({load:async url=>{if(url.includes('/api/')){await new Promise(resolve=>setTimeout(resolve,40));return api()}return detail},now,detailTtlMs:0,detailDeadlineMs:25})
+ assert.equal(slow.source.status,'ok');assert.equal(slow.source.detailsVerified,1)
+ const budget=await collectSkillTrending({load:async url=>url.includes('/api/')?api():detail,previous:[trend],now,detailTtlMs:0,detailDeadlineMs:-1})
+ assert.equal(budget.source.code,'DETAILS_PARTIAL');assert.equal(budget.source.detailsFailed,1);assert.equal(budget.rows[0].detailRetained,true)
 })
