@@ -71,6 +71,63 @@ test('Qwen Image reads the API reference that replaced the redirected text-to-im
  assert.deepEqual(normalizeOfficialDocument(renamed,'alibaba','qwen-image-3.0-pro').fields,normalizeOfficialDocument(current,'alibaba','qwen-image-3.0-pro').fields)
 })
 
+test('Qwen Image reads the 2026-12-31 revision that adds 3.5 and removes the overview table',async()=>{
+ const previous=await fixture('qwen-api-2026-12-27.md'),current=await fixture('qwen-api-2026-12-31.md')
+ assert.ok(!current.includes('## Model Overview'))
+ for(const id of ['qwen-image-3.0','qwen-image-3.0-pro']){
+  const parse=body=>normalizeOfficialDocument(body,'alibaba',id)
+  const before=parse(previous),after=parse(current)
+  assert.deepEqual(after.fields,before.fields,id)
+  assert.equal(after.sourceNote,before.sourceNote,id)
+  // The pixel range is no longer in an overview table: the synchronous size bullet states it for every listed model.
+  assert.equal(after.fieldEvidence.dimensions,after.fieldEvidence.aspectRatio,id)
+  assert.match(after.fieldEvidence.dimensions,/^<strong>Text-to-image \(T2I\)<\/strong>: The pixel area ranges from 512\\\*512 to 2048\\\*2048, and the aspect ratio ranges from 1:8 to 8:1\.$/,id)
+  assert.match(after.fieldEvidence.imageCount,/^The number of images to generate\. Specify an integer from `1` to `6`\. The default is `1`\.$/,id)
+  // Only the reviewed wording is read.
+  for(const [body,code] of [
+   [current.replaceAll('The model ID. Valid values are','The model. Valid values are'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+   [current.replaceAll('The pixel area ranges from 512\\*512 to 2048\\*2048, and the aspect ratio ranges from 1:8 to 8:1.','The pixel area ranges from 512\\*512 to 4096\\*4096, and the aspect ratio ranges from 1:8 to 8:1.'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+   [current.replaceAll('and the aspect ratio ranges from 1:8 to 8:1.','with the aspect ratio limited from 1:8 to 8:1.'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+   [current.replaceAll('Specify an integer from `1` to `6`.','Specify an integer from `1` to six`.'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+   [current.replaceAll('<strong>n</strong> `integer` (Optional)','<strong>count</strong> `integer` (Optional)'),'METADATA_DOCUMENT_SCHEMA_CHANGED'],
+  ]){
+   assert.notEqual(body,current)
+   assert.throws(()=>parse(body),error=>error.code===code,id)
+  }
+ }
+ // The values are read, not assumed: a revised range is reported as the document states it.
+ assert.equal(normalizeOfficialDocument(current.replaceAll('and the aspect ratio ranges from 1:8 to 8:1.','and the aspect ratio ranges from 1:4 to 4:1.'),'alibaba','qwen-image-3.0').fields.aspectRatio,'1:4 – 4:1')
+ assert.equal(normalizeOfficialDocument(current.replaceAll('Specify an integer from `1` to `6`.','Specify an integer from `1` to `4`.'),'alibaba','qwen-image-3.0').fields.imageCount,'1 – 4')
+ // The shared parameters are only read for a model ID the synchronous endpoint itself lists.
+ const renamed=current.replaceAll('qwen-image-3.5, qwen-image-3.0-pro, qwen-image-3.0,','qwen-image-3.5, qwen-image-3.0-pro, qwen-image-3.1,')
+ assert.notEqual(renamed,current)
+ assert.throws(()=>normalizeOfficialDocument(renamed,'alibaba','qwen-image-3.0'),error=>error.code==='METADATA_IDENTITY_INVALID')
+ assert.deepEqual(normalizeOfficialDocument(renamed,'alibaba','qwen-image-3.0-pro').fields,normalizeOfficialDocument(current,'alibaba','qwen-image-3.0-pro').fields)
+})
+
+test('Qwen Image metadata reads the 2026-12-31 revision without errors and keeps the published source URL',async()=>{
+ const registry=JSON.parse(await readFile(new URL('../scripts/config/media-metadata-registry.json',import.meta.url),'utf8'))
+ const pages={
+  'https://www.alibabacloud.com/help/en/model-studio/qwen-image-generation-and-editing-api-reference.md':await fixture('qwen-api-2026-12-31.md'),
+  'https://www.alibabacloud.com/help/en/model-studio/qwen-image-3-0.md':await fixture('qwen3.md'),
+  'https://www.alibabacloud.com/help/en/model-studio/qwen-image-3-0-pro.md':await fixture('qwen3pro.md'),
+ }
+ const models=registry.models.filter(m=>m.id.includes('alibaba-qwen-image-3.0'))
+ const targets=models.flatMap(m=>m.targets),media={boards:[...new Set(targets.flatMap(t=>t.boards))].map(id=>({id,rows:targets.filter(t=>t.boards.includes(id)).map(t=>({id:t.id,name:t.name,provider:t.provider}))}))}
+ const result=await collectMediaMetadata({registry:{...registry,models},media,fetcher:async url=>{
+  assert.ok(Object.hasOwn(pages,url),url)
+  return new Response(pages[url],{headers:{'Content-Type':'text/markdown'}})
+ }})
+ assert.deepEqual(result.errors,[])
+ assert.equal(result.documentRecords.length,4)
+ assert.ok(result.documentRecords.every(r=>r.status==='ok'))
+ for(const key of ['official-alibaba-qwen-image-3.0:alibaba:qwen-image-3.0','official-alibaba-qwen-image-3.0-pro:alibaba:qwen-image-3.0-pro']){
+  const record=result.documentRecords.find(r=>r.key===key)
+  assert.equal(record?.url,'https://www.alibabacloud.com/help/en/model-studio/text-to-image.md',key)
+  assert.deepEqual(record?.fields,{dimensions:'512×512 – 2048×2048 像素档位；非方形尺寸见原文',aspectRatio:'1:8 – 8:1',imageCount:'1 – 6'},key)
+ }
+})
+
 test('a redirected metadata source is reported as its HTTP status, not as a request failure',async()=>{
  const target={id:'wan',name:'Wan 3.0 Video',provider:'Alibaba',boards:['text-to-video']}
  const registry={schemaVersion:1,revision:1,models:[{id:'wan',reviewedAt:'2026-11-18T07:48:40.487Z',targets:[target],sources:[{source:'alibaba',id:'wan3.0-video',scope:'endpoint'}]}]}

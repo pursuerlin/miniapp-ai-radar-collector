@@ -22,17 +22,27 @@ export function alibabaDocument(raw,id,{put,match,section}){
   // Its overview table gives one specification cell to several model rows through rowSpan, so the cell is only
   // read when this model is one of the rows it spans. The aspect ratio and the count come from the synchronous
   // DashScope parameters, whose text-to-image bullet repeats the same pixel range.
-  const overview=section('## Model Overview','## Scope')
-  const head=match(/<tr><td><p>qwen-image-3\.0-pro<\/p><\/td><td><p>[\s\S]*?<\/p><\/td><td rowSpan=\{(\d+)\}>([\s\S]*?)<\/td><\/tr>/,overview)
-  const span=Number(head[1]),end=overview.indexOf('</tbody>',head.index),rows=end<0?[]:[...overview.slice(head.index+head[0].length,end).matchAll(/<tr><td><p>([^<]+)<\/p><\/td><td><p>[\s\S]*?<\/p><\/td><\/tr>/g)].map(m=>m[1])
-  if(end<0||!Number.isInteger(span)||span<2||rows.length!==span-1||!['qwen-image-3.0-pro',...rows].includes(model))throw Object.assign(Error('METADATA_IDENTITY_INVALID'),{code:'METADATA_IDENTITY_INVALID'})
-  const pixels=match(/<strong>Text-to-image \(T2I\)<\/strong>: The total number of pixels must be between 512\\\*512 and 2048\\\*2048\./,head[2])
-  put('dimensions','512×512 – 2048×2048 像素档位；非方形尺寸见原文',pixels[0])
   const sync=section('## DashScope synchronous calls (recommended)','## DashScope asynchronous calls')
-  const ratio=match(/<strong>Text-to-image \(T2I\)<\/strong>: The pixel area ranges from 512\\\*512 to 2048\\\*2048, and the aspect ratio ranges from (\d+:\d+) to (\d+:\d+)\./,section('<strong>size</strong> `string` (optional)','<strong>negative\\_prompt</strong>',sync))
+  const ratio=match(/<strong>Text-to-image \(T2I\)<\/strong>: The pixel area ranges from 512\\\*512 to 2048\\\*2048, and the aspect ratio ranges from (\d+:\d+) to (\d+:\d+)\./,section('<strong>size</strong> `string` (','<strong>negative\\_prompt</strong>',sync))
+  // The 2026-12-31 revision adds Qwen-Image 3.5, renames "## Model Overview" to "## Scope" and removes that table.
+  // The synchronous parameters then state one text-to-image pixel range, aspect ratio and image count for every
+  // model ID the endpoint lists, so the model must be one of those IDs and the range is read from the same bullet.
+  if(raw.includes('## Model Overview')){
+   const overview=section('## Model Overview','## Scope')
+   const head=match(/<tr><td><p>qwen-image-3\.0-pro<\/p><\/td><td><p>[\s\S]*?<\/p><\/td><td rowSpan=\{(\d+)\}>([\s\S]*?)<\/td><\/tr>/,overview)
+   const span=Number(head[1]),end=overview.indexOf('</tbody>',head.index),rows=end<0?[]:[...overview.slice(head.index+head[0].length,end).matchAll(/<tr><td><p>([^<]+)<\/p><\/td><td><p>[\s\S]*?<\/p><\/td><\/tr>/g)].map(m=>m[1])
+   if(end<0||!Number.isInteger(span)||span<2||rows.length!==span-1||!['qwen-image-3.0-pro',...rows].includes(model))throw Object.assign(Error('METADATA_IDENTITY_INVALID'),{code:'METADATA_IDENTITY_INVALID'})
+   const pixels=match(/<strong>Text-to-image \(T2I\)<\/strong>: The total number of pixels must be between 512\\\*512 and 2048\\\*2048\./,head[2])
+   put('dimensions','512×512 – 2048×2048 像素档位；非方形尺寸见原文',pixels[0])
+  }else{
+   const ids=match(/<strong>model<\/strong> `string` <strong> \(required\)<\/strong>\s*\n\s*The model ID\. Valid values are ([^\n]+)\.\s*\n/,sync)[1].split(/[\s,]+/).filter(w=>w&&w!=='and')
+   if(!ids.includes(model))throw Object.assign(Error('METADATA_IDENTITY_INVALID'),{code:'METADATA_IDENTITY_INVALID'})
+   put('dimensions','512×512 – 2048×2048 像素档位；非方形尺寸见原文',ratio[0])
+  }
   put('aspectRatio',`${ratio[1]} – ${ratio[2]}`,ratio[0])
-  const n=match(/The number of output images\. (\d+) to (\d+) images can be output, and the default value is 1\./,section('<strong>n</strong> `integer` (optional)','<strong>size</strong>',sync))
-  put('imageCount',`${n[1]} – ${n[2]}`,n[0]);sourceNote='该页同时列出 Qwen-Image 3.0 与 2.1 系列，此处只取文生图（T2I）项；尺寸按总像素计，不是单边上限。不套用到图片编辑模式。'
+  // The 2026-12-31 revision capitalises "(Optional)" and rewords the count; both reviewed sentences are read.
+  const n=match(/The number of output images\. (\d+) to (\d+) images can be output, and the default value is 1\.|The number of images to generate\. Specify an integer from `(\d+)` to `(\d+)`\. The default is `1`\./,section('<strong>n</strong> `integer` (','<strong>size</strong>',sync))
+  put('imageCount',`${n[1]??n[3]} – ${n[2]??n[4]}`,n[0]);sourceNote='该页同时列出 Qwen-Image 3.0 与 2.1 系列，此处只取文生图（T2I）项；尺寸按总像素计，不是单边上限。不套用到图片编辑模式。'
  }else if(model.startsWith('qwen-image')){
   match(/qwen-image-3\.0-pro/)
   const sizes=match(/qwen-image-3\.0 series(?:,| and) qwen-image-2\.1 series<\/strong>: ([^\n]+)/)
