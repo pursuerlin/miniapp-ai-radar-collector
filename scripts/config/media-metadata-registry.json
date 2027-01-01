@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 19,
+  "revision": 20,
   "models": [
     {
       "id": "qwen-image",
@@ -811,7 +811,7 @@
         {
           "id": "748fadd1-ecd9-41d0-9b43-f5fccd4fb843",
           "name": "Grok Imagine Image 2.0",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "text-to-image"
           ]
@@ -832,7 +832,7 @@
         {
           "id": "e83498b8-ae29-4eb7-a343-2a2a74eb0e53",
           "name": "Grok Imagine Video 1.5",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "text-to-video",
             "text-to-video-audio"
@@ -1166,7 +1166,7 @@
         {
           "id": "748fadd1-ecd9-41d0-9b43-f5fccd4fb843",
           "name": "Grok Imagine Image 2.0",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "image-editing"
           ]
@@ -1187,7 +1187,7 @@
         {
           "id": "e83498b8-ae29-4eb7-a343-2a2a74eb0e53",
           "name": "Grok Imagine Video 1.5",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "image-to-video",
             "image-to-video-audio"
@@ -1209,7 +1209,7 @@
         {
           "id": "c478c4a7-cd9f-41ac-8995-355556eb8707",
           "name": "Grok Imagine Video 1.5 Lite",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "text-to-video",
             "text-to-video-audio"
@@ -1231,7 +1231,7 @@
         {
           "id": "c478c4a7-cd9f-41ac-8995-355556eb8707",
           "name": "Grok Imagine Video 1.5 Lite",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "image-to-video",
             "image-to-video-audio"
@@ -1519,7 +1519,7 @@
         {
           "id": "748fadd1-ecd9-41d0-9b43-f5fccd4fb843",
           "name": "Grok Imagine Image 2.0",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "text-to-image",
             "image-editing"
@@ -1541,7 +1541,7 @@
         {
           "id": "e83498b8-ae29-4eb7-a343-2a2a74eb0e53",
           "name": "Grok Imagine Video 1.5",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "text-to-video",
             "text-to-video-audio",
@@ -1565,7 +1565,7 @@
         {
           "id": "c478c4a7-cd9f-41ac-8995-355556eb8707",
           "name": "Grok Imagine Video 1.5 Lite",
-          "provider": "SpaceXAI",
+          "provider": "SpaceX",
           "boards": [
             "text-to-video",
             "text-to-video-audio",
