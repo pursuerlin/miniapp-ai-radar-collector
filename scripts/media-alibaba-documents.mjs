@@ -56,7 +56,8 @@ export function alibabaDocument(raw,id,{put,match,section}){
   const resolution=section('<strong>resolution</strong>','<strong>ratio</strong>');put('dimensions',[...new Set(literals(resolution).filter(v=>/^\d+P$/.test(v)))],resolution)
   const ratio=section('<strong>ratio</strong>','<strong>duration</strong>');put('aspectRatio',literals(ratio).filter(v=>/^(?:adaptive|\d+:\d+)$/.test(v)),ratio)
   const duration=match(/Without video input: an integer in the range \\\[(\d+), (\d+)\]/);put('duration',`${duration[1]} – ${duration[2]} 秒（无视频输入）`,duration[0])
-  put('fps',match(/up to 30 seconds long at (\d+)fps/)[1],match(/up to 30 seconds long at \d+fps/)[0])
+  // The 2027-01-01 revision rewrites the summary sentence and spaces the unit: "at 30fps" became "at 30 fps".
+  const fps=match(/up to 30 seconds long at (\d+)\s?fps/);put('fps',fps[1],fps[0])
   put('imageInput',true,match(/`first_frame`: First frame image\. Maximum 1 image/)[0]);put('referenceImages','首帧/尾帧各最多 1 张；参考模式最多 10 张',match(/`reference_image`: Reference image\. Maximum 10 images/)[0])
   put('audioControl',true,section('<strong>audio</strong>','<strong>seed</strong>'));put('seedControl',true,section('<strong>seed</strong>','<strong>prompt\\_extend</strong>'))
   put('constraints','首尾帧与多模态参考素材不可混用；有输入视频时，输入+输出总时长不超过 30 秒。',match(/With video input: [^\n]+/)[0]);sourceNote='官方文档标记 Preview，示例为新加坡地域；参数不是 AA 的实际测试配置。未将文档中的典型耗时视为实测延迟。'
