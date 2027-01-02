@@ -15,6 +15,24 @@ test('Wan pricing accepts both reviewed headers and explains combined input/outp
  for(const body of [current.replaceAll('Per second','Per image'),current.replaceAll('(USD)','(CNY)'),current.replace('Billable duration = input video duration + output video duration.','Unknown duration.')])assert.throws(()=>parse(body),/DOCUMENT/)
 })
 
+test('Wan 3.0 reads the 2027-01-01 revision that spaces the frame rate unit',async()=>{
+ const previous=await fixture('wan3.md'),current=await fixture('wan3-2027-01-01.md')
+ const parse=body=>normalizeOfficialDocument(body,'alibaba','wan3.0-video')
+ const before=parse(previous),after=parse(current)
+ // The revision rewrites the summary sentence; every value it supplies is unchanged and only the fps quote differs.
+ assert.deepEqual(after.fields,before.fields)
+ assert.equal(after.fields.fps,'30')
+ assert.equal(after.fieldEvidence.fps,'up to 30 seconds long at 30 fps')
+ assert.equal(after.sourceNote,before.sourceNote)
+ for(const key of Object.keys(after.fields))if(key!=='fps')assert.equal(after.fieldEvidence[key],before.fieldEvidence[key],key)
+ // The value is read, not assumed, and only the two reviewed spellings of the unit are accepted.
+ assert.equal(parse(current.replace('at 30 fps','at 24 fps')).fields.fps,'24')
+ for(const body of [current.replace('at 30 fps','at 30 frames per second'),current.replace('up to 30 seconds long at 30 fps','up to 30 seconds long'),current.replaceAll('"model": "wan3.0-video"','"model": "wan3.0-video-prime"')]){
+  assert.notEqual(body,current)
+  assert.throws(()=>parse(body),/METADATA_DOCUMENT_SCHEMA_CHANGED/)
+ }
+})
+
 test('Seedance pricing table layout preserves exact editions, three tiers and input conditions',async()=>{
  const old=await fixture('volc-pricing.md'),current=await fixture('volc-pricing-2026-11-19.md')
  for(const version of ['2.5','2.0']){
